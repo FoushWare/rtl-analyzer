@@ -10,6 +10,28 @@ import { DASHBOARD_PORT, startPreviewServices, stopOwnedCompanionProcess, type C
 import { DashboardSession } from './dashboard-session.js';
 import { checkProjectDependencies, type DependencyCheck, type PreflightApplication } from './preview-dependencies.js';
 import type { PreviewFailure } from './preview-orchestrator.js';
+import { describeMissing, discoverProject, type DiscoveryReport } from './preview-discovery.js';
+import { applicationId, planGuidedStart, planGuidedStartSet } from './guided-setup.js';
+import { ApplicationRuntimeSet } from './preview-applications.js';
+import { createBrowserProber } from './locale-detection.js';
+import type { StageReporter } from './preview-stages.js';
+import { runAutoDetect } from './preview-detection.js';
+import { createBrowserReadinessProber } from './readiness-detection.js';
+import { probeLoopbackPort } from './preview-services.js';
+
+/** Terminal lines for a read-only discovery report. Discovery failures are reported, never fatal. */
+async function discoverySummary(root: string, discover: ((root: string) => Promise<DiscoveryReport>) | undefined): Promise<string[]> {
+  let report: DiscoveryReport;
+  try { report = await (discover ?? discoverProject)(root); } catch { return ['Project discovery could not read this folder; the static report is unaffected.']; }
+  if (!report.applications.length) return [`Discovery: no supported application found (${report.workspace} workspace).`];
+  const lines = [`Discovery: ${report.applications.length} application(s), package manager ${report.packageManager}${report.packageManagerAssumed ? ' (assumed; no lockfile)' : ''}.`];
+  if (report.needsSelection) lines.push('Discovery: more than one application; a preview needs one to be selected.');
+  for (const app of report.applications) {
+    const missing = describeMissing(app);
+    lines.push(`  ${app.name} (${app.root}): ${missing.length ? `missing: ${missing.join('; ')}` : 'ready'}`);
+  }
+  return lines;
+}
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const browserLaunchTimeoutMs = 5_000;
@@ -28,7 +50,9 @@ const io: CliIO = {
   writeStderr: value => process.stderr.write(`${value}\n`),
 };
 
-type Launcher = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+/** The process members openDashboard uses; spawn satisfies it, and tests may supply a process-like fake. */
+interface LaunchedProcess { once(event: string, listener: (...args: any[]) => void): unknown; removeListener(event: string, listener: (...args: any[]) => void): unknown; kill(signal?: NodeJS.Signals | number): boolean; }
+type Launcher = (command: string, args: readonly string[], options: SpawnOptions) => LaunchedProcess;
 
 export function isDirectExecution(invokedPath: string | null, modulePath: string | null, platform = process.platform): boolean {
   if (!invokedPath || !modulePath) return false;
@@ -40,7 +64,7 @@ export async function openDashboard(path: string, platform = process.platform, l
   return new Promise(resolve => {
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
-    let child: ReturnType<typeof spawn> | undefined;
+    let child: ReturnType<Launcher> | undefined;
     const finish = (opened: boolean) => {
       if (settled) return;
       settled = true;
@@ -76,6 +100,8 @@ export interface PreviewPlanOptions {
   /** Checks that the executables the startup scripts need are installed. Injectable for tests. */
   readonly dependencies?: (root: string, applications: readonly PreflightApplication[]) => Promise<DependencyCheck>;
   readonly inspect?: (root: string) => Promise<PreviewEligibility>;
+  /** Read-only project discovery used to explain a missing preview requirement. */
+  readonly discover?: (root: string) => Promise<DiscoveryReport>;
   /** Starts the packaged companion and dashboard server; injectable for tests. */
   readonly start?: (options: Parameters<typeof startPreviewServices>[0]) => Promise<ServiceResult>;
   /** Dashboard port; tests use 0 for an ephemeral port. Default: the fixed port the companion accepts. */
@@ -131,11 +157,13 @@ export async function runDefaultDashboard(options: DefaultDashboardOptions = {})
   const eligibility = await (preview.inspect ?? inspectPreviewProject)(root);
   // Shared by every attempt of this run, so the companion this run spawned is stopped when the run ends, even after a retry.
   const ownership: CompanionOwnership = {};
-  const startServices = async (signal: AbortSignal): Promise<ServiceResult> => {
+  const startServices = async (signal: AbortSignal, onStage?: StageReporter): Promise<ServiceResult> => {
     // Runs before any project script. A clearly missing dependency is reported as setup, not as a doomed startup.
     const applications = eligibility.eligible ? eligibility.applications : [];
+    onStage?.('prerequisites', 'running');
     const dependencies = await (preview.dependencies ?? checkProjectDependencies)(root, applications);
-    if (!dependencies.ok) return { state: 'startup_failed', failure: dependencies.failure, stop: async () => 'not-held' };
+    if (!dependencies.ok) { onStage?.('prerequisites', 'failed', dependencies.failure.code); return { state: 'startup_failed', failure: dependencies.failure, stop: async () => 'not-held' }; }
+    onStage?.('prerequisites', 'done');
     // Announced only now: the dependency check has passed, and this attempt starts the dev server right away.
     if (eligibility.eligible) for (const line of startupNotice(eligibility.commands)) output.writeStderr(line);
     return (preview.start ?? startPreviewServices)({
@@ -146,12 +174,15 @@ export async function runDefaultDashboard(options: DefaultDashboardOptions = {})
       log: line => output.writeStderr(line),
       signal,
       ownership,
+      onStage,
     });
   };
 
   if (!eligibility.eligible) {
     if (interactive) return runSession(options, outputDir, dashboardPath, code, { initial: { state: 'unsupported', failure: eligibility.failure }, interactive: true });
     output.writeStderr(`Live Preview Unavailable: ${eligibility.failure.message} The static report is available.`);
+    // Read-only: names the project's applications and what each still lacks. Nothing is started or written.
+    for (const line of await discoverySummary(root, preview.discover)) output.writeStderr(line);
   } else {
     const decision = await decidePreviewConsent(eligibility, {
       authorized: preview.authorized,
@@ -184,14 +215,85 @@ interface SessionRequest {
  * Serves the dashboard for this run and drives the preview state. The CLI stays up until End Review, Ctrl-C, or
  * (non-interactive runs only) a failed startup, which falls back to the static report and exits.
  */
+/** Findings recorded by the scan that produced this dashboard. Missing or unreadable report means no derived mappings. */
+async function scanFindings(outputDir: string): Promise<Array<{ ruleId: string; sourceMechanism: string; path: string; context: string }>> {
+  try {
+    const report = JSON.parse(await readFile(join(outputDir, 'rtl-report.json'), 'utf8')) as { findings?: Array<{ ruleId: string; sourceMechanism: string; path: string; context: string }> };
+    return Array.isArray(report.findings) ? report.findings.map(f => ({ ruleId: f.ruleId, sourceMechanism: f.sourceMechanism, path: f.path, context: f.context })) : [];
+  } catch {
+    return [];
+  }
+}
+
 async function runSession(options: DefaultDashboardOptions, outputDir: string, dashboardPath: string, code: number, request: SessionRequest): Promise<number> {
   const output = options.io ?? io;
   const preview = options.preview ?? {};
+  // Owns the companion this run spawns, for guided starts as well as the default path. Stopped when the run ends.
+  const ownership = request.ownership ?? {};
+  const projectRoot = options.root ?? process.cwd();
   const session = new DashboardSession({
     dashboardDir: outputDir,
     start: request.start,
     log: line => output.writeStderr(line),
     port: preview.dashboardPort,
+    guided: {
+      root: projectRoot,
+      discover: preview.discover ?? discoverProject,
+      // M2: read-only Auto Detect. One browser per request, a fresh context per probe, closed when the request ends.
+      // A2: a typed Ready Selector is used as given; otherwise readiness is detected and verified first.
+      detect: async input => {
+        const browser = await createBrowserProber();
+        const readiness = await createBrowserReadinessProber();
+        try { return await runAutoDetect(input, { directionProberFor: browser.proberFor, readinessProber: readiness.prober }); }
+        finally { await browser.close(); await readiness.close(); }
+      },
+      // Milestone 3: plan from the current discovery and the saved answers. Ports are probed here.
+      plan: async answers => planGuidedStart(await (preview.discover ?? discoverProject)(projectRoot), projectRoot, answers, { probePort: probeLoopbackPort }, (root, text) => inspectPreviewProject(root, text), await scanFindings(outputDir)),
+      // Runs only the plan the user approved (the dashboard checks the digest). Same services as the default path.
+      run: async (plan, signal, onStage) => {
+        onStage?.('prerequisites', 'running');
+        const dependencies = await (preview.dependencies ?? checkProjectDependencies)(projectRoot, [{ application: applicationId(plan.application), startupScript: plan.script }]);
+        if (!dependencies.ok) { onStage?.('prerequisites', 'failed', dependencies.failure.code); return { state: 'startup_failed', failure: dependencies.failure, stop: async () => 'not-held' }; }
+        onStage?.('prerequisites', 'done');
+        for (const line of startupNotice([`${plan.command}   (${applicationId(plan.application)})`])) output.writeStderr(line);
+        return (preview.start ?? startPreviewServices)({
+          root: projectRoot,
+          reportPath: join(outputDir, 'rtl-report.json'),
+          logDir: outputDir,
+          companionEntry: join(dirname(fileURLToPath(import.meta.url)), 'preview-cli.js'),
+          log: line => output.writeStderr(line),
+          signal,
+          ownership,
+          previewConfigText: plan.configText,
+          onStage,
+        });
+      },
+      // B2: a multi-application plan. One companion serves the approved configuration; each application starts through its
+      // own companion call, so it holds its own lease. The dependency check runs once, before any application starts.
+      multi: {
+        plan: async answers => planGuidedStartSet(await (preview.discover ?? discoverProject)(projectRoot), projectRoot, answers, { probePort: probeLoopbackPort }, (root, text) => inspectPreviewProject(root, text), await scanFindings(outputDir)),
+        createRuntime: set => new ApplicationRuntimeSet({
+          base: {
+            root: projectRoot,
+            reportPath: join(outputDir, 'rtl-report.json'),
+            logDir: outputDir,
+            companionEntry: join(dirname(fileURLToPath(import.meta.url)), 'preview-cli.js'),
+            log: line => output.writeStderr(line),
+          },
+          configText: set.configText,
+          applications: set.plans.map(plan => applicationId(plan.application)),
+          ownership,
+          prerequisites: async onStage => {
+            onStage?.('prerequisites', 'running');
+            const dependencies = await (preview.dependencies ?? checkProjectDependencies)(projectRoot, set.plans.map(plan => ({ application: applicationId(plan.application), startupScript: plan.script })));
+            if (!dependencies.ok) { onStage?.('prerequisites', 'failed', dependencies.failure.code); return dependencies.failure; }
+            onStage?.('prerequisites', 'done');
+            for (const plan of set.plans) for (const line of startupNotice([`${plan.command}   (${applicationId(plan.application)})`])) output.writeStderr(line);
+            return undefined;
+          },
+        }, { start: preview.start }),
+      },
+    },
   });
   const openPage = options.open ?? openDashboard;
   try {
@@ -216,7 +318,7 @@ async function runSession(options: DefaultDashboardOptions, outputDir: string, d
     if (session.status().state !== 'ready') {
       output.writeStderr(`Couldn't Start Live Preview: ${session.status().failure?.message ?? 'Startup failed.'} The static report is available.`);
       await session.end();
-      stopOwnedCompanionProcess(request.ownership);
+      stopOwnedCompanionProcess(ownership);
       if (!(await openPage(dashboardPath))) output.writeStderr(`Could not open dashboard automatically. Open: ${dashboardPath}`);
       return code;
     }
@@ -227,7 +329,7 @@ async function runSession(options: DefaultDashboardOptions, outputDir: string, d
   if (!(await openPage(session.url))) output.writeStderr(`Could not open dashboard automatically. Open: ${session.url}`);
   void (preview.waitForStop ?? (() => abortPromise(stopSignal.signal)))().then(() => session.end());
   await session.waitForEnd();
-  stopOwnedCompanionProcess(request.ownership);
+  stopOwnedCompanionProcess(ownership);
   output.writeStderr('Live preview services owned by this run were stopped.');
   return code;
 }

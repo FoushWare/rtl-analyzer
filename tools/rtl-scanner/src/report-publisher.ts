@@ -20,7 +20,7 @@ async function assertDirectory(path: string, root: string, fs:PublisherFs): Prom
   // The trusted-owner POSIX profile cannot eliminate a malicious directory
   // replacement between validation and the hard-link call; the immediate
   // lstat and same-directory no-overwrite link minimize that residual TOCTOU.
-  if (fs.platform !== 'darwin' && fs.platform !== 'linux' && fs.platform !== 'win32') throw new PublicationError('unsupported platform/filesystem profile');
+  if (fs.platform !== 'darwin' && fs.platform !== 'linux') throw new PublicationError(`unsupported platform/filesystem profile: report output is supported only on macOS and Linux in this release (this host: ${String(fs.platform)}). Nothing was written. Run without --output-dir to print JSON, or run the report on macOS or Linux.`);
   const absolute = resolve(path);
   const rel = relative(root, absolute);
   if (rel === '' || (!rel.startsWith('..') && !rel.startsWith('/'))) throw new PublicationError('output directory must be external to the scanner root');
@@ -31,7 +31,7 @@ async function assertDirectory(path: string, root: string, fs:PublisherFs): Prom
   }
 }
 
-async function prepare(directory: string, name: string, contents: string, fs:PublisherFs): Promise<{ temp: string }> {
+async function prepare(directory: string, name: string, contents: string, fs:PublisherFs): Promise<{ temp: string; stat: { dev: number; ino: number } }> {
   let handle: FileHandle | undefined;
   for (let attempt = 0; attempt < 4; attempt++) {
     const temp = join(directory, `.${name}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
@@ -39,8 +39,9 @@ async function prepare(directory: string, name: string, contents: string, fs:Pub
       handle = await fs.open(temp, 'wx', 0o600);
       await handle.writeFile(contents, 'utf8');
       await handle.sync();
+      const stat = await handle.stat();
       await handle.close();
-      return { temp };
+      return { temp, stat: { dev: stat.dev, ino: stat.ino } };
     } catch (error) {
       await handle?.close().catch(() => undefined);
       await fs.unlink(temp).catch(() => undefined);

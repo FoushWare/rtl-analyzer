@@ -76,10 +76,11 @@ async function exists(path: string): Promise<boolean> {
  * a loopback origin, a ready selector, and either a package script or the project's own Vite binary.
  * Everything else is `unsupported` with a stable reason code; it is never reported as a startup failure.
  */
-export async function inspectPreviewProject(root: string): Promise<PreviewEligibility> {
+export async function inspectPreviewProject(root: string, configText?: string): Promise<PreviewEligibility> {
   let raw: string;
   try {
-    raw = await readFile(join(root, PREVIEW_CONFIGURATION_FILE), 'utf8');
+    // A generated configuration (Milestone 3) is checked by these same rules; a file on disk is read otherwise.
+    raw = configText ?? await readFile(join(root, PREVIEW_CONFIGURATION_FILE), 'utf8');
   } catch {
     return unsupported('PREVIEW_CONFIGURATION_MISSING', `No ${PREVIEW_CONFIGURATION_FILE}. Live Before/After needs a Vite or Nx-Vite project with a preview configuration.`);
   }

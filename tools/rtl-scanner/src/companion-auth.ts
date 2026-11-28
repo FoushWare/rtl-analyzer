@@ -1,5 +1,3 @@
-// Mirror of implementation/tools/rtl-scanner/src/companion-auth.ts for overlay typechecking (rootDir forbids a re-export).
-// The build compiles the pinned file; a regression test fails if this copy drifts.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync, lstatSync, chmodSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
