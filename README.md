@@ -151,4 +151,4 @@ Each project's README has its setup instructions and expected findings. The [han
 
 ## Development
 
-The public package bundles a pinned implementation at build time. Consumers install `rtl-analyzer`; the internal `@atlas/rtl-scanner` package is private. Clone with submodules and follow the [build, pack and verification commands](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md#build-pack-and-verify). Licensed under [MIT](https://github.com/FoushWare/rtl-analyzer/blob/main/packages/rtl-analyzer/LICENSE).
+The public package is built from this repository's own scanner source (`tools/rtl-scanner`); there is no submodule. Consumers install `rtl-analyzer`; the internal `@atlas/rtl-scanner` package is private. Clone the repository and follow the [build, pack and verification commands](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md#build-pack-and-verify). Licensed under [MIT](https://github.com/FoushWare/rtl-analyzer/blob/main/packages/rtl-analyzer/LICENSE).

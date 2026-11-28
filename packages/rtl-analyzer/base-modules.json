@@ -1,5 +1,5 @@
 {
-  "description": "Base scanner modules compiled from tools/rtl-scanner/src. Names equal the pinned implementation base at a1e169c (78 files). Overlay modules are listed in build.mjs.",
+  "description": "Base scanner modules compiled from tools/rtl-scanner/src. These names were the base of the former pinned implementation (78 files); the source is now only tools/rtl-scanner/src. Overlay modules are listed in build.mjs.",
   "modules": [
     "bootstrap.ts",
     "cli.ts",

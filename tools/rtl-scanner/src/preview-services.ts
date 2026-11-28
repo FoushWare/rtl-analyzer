@@ -11,7 +11,7 @@ import { hash as configHash } from './model.js';
 import { COMPANION_BOOTSTRAP_HEADER, projectRootDigest, readCompanionBootstrap } from './companion-auth.js';
 
 // Orchestrates the packaged preview companion. All preview runtime logic (original dev-server start, identity
-// checks, ownership and cleanup) stays in the pinned implementation; this module starts the companion as a process,
+// checks, ownership and cleanup) lives in the companion (preview-companion.ts); this module starts the companion as a process,
 // waits on its HTTP API, and holds this run's lease. The dashboard server lives in dashboard-session.ts.
 
 export const COMPANION_PORT = 4318;

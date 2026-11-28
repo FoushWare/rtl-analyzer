@@ -24,8 +24,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -59,8 +57,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -69,23 +65,18 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: |
-          npm ci
-          npm --prefix implementation ci
-
-      - name: Build the implementation at the pinned commit (its test helpers import dist)
-        run: npm --prefix implementation run build
+        run: npm ci
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Regression suites (provenance build and verification run first; canonical, implementation)
+      - name: Regression suites (provenance build and verification run first)
         run: npm run test:e2e:regression
 
-      - name: Workflow lifecycle suites (canonical, implementation)
+      - name: Workflow lifecycle suites
         run: npm run test:e2e:workflow-lifecycle
 
-      - name: Companion lifecycle Node suite (canonical, implementation)
+      - name: Companion lifecycle Node suite
         run: npm run test:e2e:lifecycle-node
 
       # Real processes on fixed loopback ports (4200 to 4203, 4318, 4320) in disposable workspaces. The specs and their Playwright
@@ -109,7 +100,6 @@ jobs:
           exit $leaked
 
       - name: Companion API lifecycle (blocking; independent of the review journeys)
-        working-directory: implementation
         run: RTL_REVIEW_SPECS=tests/e2e/api-companion-lifecycle.spec.ts node tests/e2e/run-review-workflows.mjs
 
       - name: Upload Playwright report
@@ -129,8 +119,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -139,16 +127,10 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: |
-          npm ci
-          npm --prefix implementation ci
-
-      - name: Build the implementation at the pinned commit (its test helpers import dist)
-        run: npm --prefix implementation run build
+        run: npm ci
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
       - name: Review One-by-One and Apply First (diagnostic; known defects)
-        working-directory: implementation
         run: node tests/e2e/run-review-workflows.mjs
