@@ -88,6 +88,26 @@ jobs:
       - name: Companion lifecycle Node suite (canonical, implementation)
         run: npm run test:e2e:lifecycle-node
 
+      # Real processes on fixed loopback ports (4200 to 4203, 4318, 4320) in disposable workspaces. The specs and their Playwright
+      # configs own what they start; the check below only reports and fails on a leak. It never signals a process.
+      - name: Guided Setup workflow, one application each (blocking)
+        run: npm run test:e2e:guided-workflow
+
+      - name: Multi-application Live Preview (blocking)
+        run: npm run test:e2e:multi-application
+
+      - name: Real Auto Detect (blocking)
+        run: npm run test:e2e:auto-detect
+
+      - name: No leaked preview listeners (check only, signals nothing)
+        if: always()
+        run: |
+          leaked=0
+          for port in 4200 4201 4202 4203 4318 4320; do
+            if (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null; then echo "Port $port is still listening"; leaked=1; fi
+          done
+          exit $leaked
+
       - name: Companion API lifecycle (blocking; independent of the review journeys)
         working-directory: implementation
         run: RTL_REVIEW_SPECS=tests/e2e/api-companion-lifecycle.spec.ts node tests/e2e/run-review-workflows.mjs
