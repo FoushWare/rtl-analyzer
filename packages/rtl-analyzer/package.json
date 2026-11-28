@@ -37,10 +37,6 @@
     "typescript": "~5.9.0",
     "@playwright/test": "1.64.0"
   },
-  "rtlAnalyzerImplementation": {
-    "repository": "https://github.com/FoushWare/enterprise-rtl-migration-lab",
-    "commit": "a1e169cb8b04284a6d2aaa549cb001539a1ceadb"
-  },
   "license": "MIT",
   "keywords": [
     "rtl",
