@@ -1,6 +1,8 @@
 import {enterReview} from './enter-review';
 import { test, expect } from './companion-test';
-import { readFileSync, writeFileSync, chmodSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, chmodSync, statSync, realpathSync, mkdtempSync, readdirSync, copyFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { resolveScannerRuntime } from './runtime-path.mjs';
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -9,6 +11,9 @@ import { createHash } from 'node:crypto';
 const origin='http://127.0.0.1:4318';
 const invoice='apps/invoicing/src/components/InvoiceTable.tsx',tokens='apps/invoicing/src/components/ReviewTokens.tsx';
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
+// The dashboard report is a snapshot of the source it scanned, including package.json. When a test changes the project's configured checks,
+// the report is regenerated for the changed project (into a fresh directory, then copied over the served files), exactly as a user would rescan.
+function regenerateReport(root:string,dashboardDir:string){const fresh=mkdtempSync(join(realpathSync(tmpdir()),'rtl-regen-'));try{execFileSync(process.execPath,[join(resolveScannerRuntime(),'cli.js'),'--root',root,'--format','dashboard','--embed-source-snippets','--output-dir',fresh],{stdio:['ignore','ignore','inherit']});for(const name of readdirSync(fresh))copyFileSync(join(fresh,name),join(dashboardDir,name))}finally{rmSync(fresh,{recursive:true,force:true})}}
 test.describe.configure({mode:'serial'});
 // Both journeys share one disposable environment and workflow store. Apply First runs first: the journey that follows starts from the
 // source digest left by the previous one, and a Rolled Back review for that digest is restored in front of the entry screen.
@@ -156,10 +161,14 @@ await expect(page.locator('.component-before iframe')).toHaveCount(0);await expe
     expect(readFileSync(join(root,invoice),'utf8')).toContain('className="review-extra-id">{i.id}</span>');expect(readFileSync(join(root,tokens),'utf8')).toContain('className="token-two">{item.id}</span>');
     const applied=readFileSync(join(root,invoice),'utf8');writeFileSync(join(root,invoice),applied+'\n// later edit\n');
     // A later user edit changes the original source. Product contract: the active review is the current source's review, and the applied
-    // transaction stays in history. Rollback remains reachable from history; the UI click is refused by the server and changes no byte.
+    // transaction is no longer listed for it. The UI offers no rollback, the server refuses one, and no byte changes.
     if(mode==='one-by-one'){
-      await page.locator('.session-overflow > button').click();
-      await page.getByRole('menuitem',{name:'Rollback applied changes',exact:true}).click();
+      // History follows the current source: after a later edit the applied transaction is no longer offered, so the UI has no rollback to click.
+      await page.getByRole('button',{name:'Session details',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'History',exact:true}).click();
+      await expect(page.getByRole('dialog').getByText('No previous review.')).toBeVisible();
+      await expect(page.getByRole('dialog').getByRole('button',{name:'Rollback applied changes',exact:true})).toHaveCount(0);
+      await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
       await expect.poll(async()=>(await fetch(origin+'/review/workflows?history=1',{headers:{'x-rtl-companion-session':liveSession!}}).then(x=>x.json()) as {workflows:{id:string;state:string}[]}).workflows.find(x=>x.id===appliedId)?.state).toBe('Applied');
       expect(readFileSync(join(root,invoice),'utf8')).toContain('later edit');
     }
@@ -200,18 +209,22 @@ test('unavailable runtime and failed configured checks stay distinct and block f
     process.kill(env.supervisorPid,'SIGUSR1');await expect.poll(()=>request.get(origin+'/health',{timeout:500}).then(r=>r.ok()).catch(()=>false)).toBe(false);process.kill(env.supervisorPid,'SIGUSR2');await expect.poll(()=>request.get(origin+'/health',{timeout:1000}).then(r=>r.ok()).catch(()=>false),{timeout:15000}).toBe(true);
     // Occupy the bounded pool with disposable unrelated owners; don't terminate existing owners.
     for(let port=4202;port<=4212;port++){const server=createServer((_q,r)=>r.end('occupied'));const opened=await new Promise<boolean>(resolve=>{server.once('error',()=>resolve(false));server.listen(port,'127.0.0.1',()=>resolve(true))});if(opened)servers.push(server)}
-    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Unavailable',{timeout:180_000});await page.getByRole('button',{name:'Session details',exact:true}).click();await page.getByRole('tab',{name:'Validation',exact:true}).click();await expect(page.getByRole('dialog',{name:'Session details'})).toContainText('CANDIDATE_PORT_POOL_EXHAUSTED');await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);
+    // Product contract: a validation the server could not run (the bounded candidate port pool is exhausted) is not recorded. It is reported as
+    // "did not pass" with VALIDATION_NOT_RECORDED, the status stays Not run, the original source is untouched, and Apply stays unavailable.
+    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.getByRole('heading',{name:'Validation did not pass'})).toBeVisible({timeout:180_000});await expect(page.getByRole('dialog').getByText('VALIDATION_NOT_RECORDED')).toBeVisible();await expect(page.getByRole('dialog').getByText('Original source has not changed.')).toBeVisible();await page.getByRole('button',{name:'Back to review',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Not run');expect(readFileSync(join(root,invoice),'utf8')).toBe(original);await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);
     await page.screenshot({path:info.outputPath('unavailable-check.png'),fullPage:true});
     await page.unroute('**/review/workflows/*/prepare-preview');
     await Promise.all(servers.splice(0).map(s=>new Promise<void>(resolve=>s.close(()=>resolve()))));
     await page.getByRole('button',{name:'Validate changes',exact:true}).click();// The disposable fixture removes its test script (no test files), so 'test' is Not configured. Product contract: Passed requires every configured project check to run; the honest status is Limited validation, which still allows Apply.
     await expect(page.locator('.workflow-validation')).toContainText('Limited validation',{timeout:180_000});
-    page.on('dialog',d=>d.accept());await page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/}).click();await expect(page.locator('.workflow-summary')).toContainText('Applied');await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Rollback applied changes',exact:true}).click();await expect(page.locator('.source-context-status')).toContainText('Automatic rescan complete');
-    const failedPackage=JSON.parse(pkg);failedPackage.scripts.test='node --eval "process.exit(7)"';writeFileSync(pkgPath,JSON.stringify(failedPackage));
-    await open();await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Failed',{timeout:180_000});await page.getByRole('button',{name:'Session details',exact:true}).click();await page.getByRole('tab',{name:'Validation',exact:true}).click();await expect(page.getByRole('dialog',{name:'Session details'}).locator('.validation-check[data-status=Failed]').filter({has:page.getByText('test',{exact:true})})).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);expect(readFileSync(join(root,invoice),'utf8')).toBe(original);
+    await page.getByRole('dialog').getByRole('button',{name:'Back to review',exact:true}).click();
+    // Apply is confirmed in the Apply dialog; the applied result offers the confirmed rollback (accepted by the page dialog handler).
+    page.on('dialog',d=>d.accept());await page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/}).click();await page.getByRole('button',{name:'Apply to source',exact:true}).click();await expect(page.getByRole('heading',{name:'Changes applied'})).toBeVisible({timeout:180_000});await page.getByRole('button',{name:'Rollback applied changes'}).first().click();await expect(page.locator('.source-context-status')).toContainText('Automatic rescan complete',{timeout:120_000});
+    const failedPackage=JSON.parse(pkg);failedPackage.scripts.test='node --eval "process.exit(7)"';writeFileSync(pkgPath,JSON.stringify(failedPackage));regenerateReport(root,env.dashboard);
+    await open();await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Failed',{timeout:180_000});await page.getByRole('dialog').getByRole('button',{name:'Back to review',exact:true}).click();await page.getByRole('button',{name:'Session details',exact:true}).click();await page.getByRole('tab',{name:'Validation',exact:true}).click();await expect(page.getByRole('dialog',{name:'Session details'}).locator('.validation-check[data-status=Failed]').filter({has:page.getByText('test',{exact:true})})).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);expect(readFileSync(join(root,invoice),'utf8')).toBe(original);
     await page.screenshot({path:info.outputPath('failed-check.png'),fullPage:true});
-    const snapshot=await request.get(origin+'/review/workflows?'+new URLSearchParams({inputDigest:report.inputDigest,policyDigest:report.policyDigest,mode:'one-by-one'})).then(r=>r.json());writeFileSync(info.outputPath('failed-validation.json'),JSON.stringify(snapshot,null,2));
-  }finally{writeFileSync(pkgPath,pkg);await Promise.all(servers.map(s=>new Promise<void>(resolve=>s.close(()=>resolve()))))}
+    const failedReport=JSON.parse(readFileSync(join(env.dashboard,'rtl-report.json'),'utf8'));const snapshot=await request.get(origin+'/review/workflows?'+new URLSearchParams({inputDigest:failedReport.inputDigest,policyDigest:failedReport.policyDigest,mode:'one-by-one'})).then(r=>r.json());writeFileSync(info.outputPath('failed-validation.json'),JSON.stringify(snapshot,null,2));
+  }finally{writeFileSync(pkgPath,pkg);regenerateReport(root,env.dashboard);await Promise.all(servers.map(s=>new Promise<void>(resolve=>s.close(()=>resolve()))))}
 });
 
 test('workflow endpoints protect origin, report identity, scope and final-apply authorization',async({request},info)=>{

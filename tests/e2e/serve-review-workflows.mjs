@@ -58,6 +58,9 @@ if(process.env.RTL_EXPANSION_FIXTURE){
 // Preserve the target's actual configured checks, harness and toolchain; no reduced substitute tests.
 for(const name of ['tests','tools','.storybook']) if(existsSync(join(repo,name))) cpSync(join(repo,name),join(project,name),{recursive:true});
 for(const name of readdirSync(repo).filter(name=>/^(tsconfig.*\.json|(?:vite|vitest|playwright|eslint)(?:\.[\w-]+)*\.config\.[cm]?[jt]s|package-lock\.json)$/.test(name))) cpSync(join(repo,name),join(project,name));
+// The Atlas project declares a typecheck script; this repository's root package.json does not. The review-workflow suite validates
+// against the project's real configured checks (typecheck and build; no test script), so the disposable project declares it.
+{ const manifest = join(project, 'package.json'); const pkg = JSON.parse(readFileSync(manifest, 'utf8')); pkg.scripts = { ...(pkg.scripts ?? {}), typecheck: 'tsc --noEmit' }; writeFileSync(manifest, JSON.stringify(pkg, null, 2)); }
 // Publish a new report directory after adding only disposable source findings.
 execFileSync(process.execPath,[join(RUNTIME_DIR,'cli.js'),'--root',project,'--format','dashboard','--embed-source-snippets','--output-dir',dashboard],{cwd:repo,stdio:['ignore','ignore','inherit']});
 for (const port of [4200,4201,4318,4320]) await new Promise((resolve,reject)=>{const probe=createServer();probe.once('error',()=>reject(Error('Port '+port+' occupied; no unrelated process was stopped.')));probe.listen(port,'127.0.0.1',()=>probe.close(resolve))});
