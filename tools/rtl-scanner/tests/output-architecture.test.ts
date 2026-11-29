@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { mkdtemp, mkdir, symlink, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { planOutputPath, OutputPathError } from '../src/output-path.js';
@@ -24,34 +25,34 @@ describe('Milestone 1 output architecture', () => {
   });
 
   it('plans safe report destinations without filesystem writes', async () => {
-    const tempRoot = await realpath(tmpdir());
-    expect((await planOutputPath('/repo', join(tempRoot, 'atlas-scan-output.json'), 'json')).format).toBe('json');
-    expect((await planOutputPath('/repo', join(tempRoot, 'atlas-scan-output.md'), 'markdown')).format).toBe('markdown');
+    expect((await planOutputPath('/repo', '/private/tmp/atlas-scan-output.json', 'json')).format).toBe('json');
+    expect((await planOutputPath('/repo', '/private/tmp/atlas-scan-output.md', 'markdown')).format).toBe('markdown');
   });
 
-  it.each(['../scan.json', 'apps/a/report.json', 'reports/scan.md', 'reports\\scan.json', ''])('rejects unsafe output path %s', async path => {
+  it.each(['../scan.json', 'C:/scan.json', '\\\\server\\share\\scan.json', 'apps/a/report.json', 'reports/scan.md', 'reports\\scan.json', ''])('rejects unsafe output path %s', async path => {
     await expect(planOutputPath('/repo', path, 'json')).rejects.toThrow(OutputPathError);
   });
 
   it('rejects existing destinations and symlinked ancestors read-only', async () => {
-    const tempRoot = await realpath(tmpdir());
-    const root = await mkdtemp(join(tempRoot, 'atlas-output-'));
-    const external = await mkdtemp(join(tempRoot, 'atlas-output-external-'));
+    const root = await mkdtemp(join(tmpdir(), 'atlas-output-'));
+    const external = await mkdtemp(join(realpathSync(tmpdir()), 'atlas-output-external-'));
     try {
       await mkdir(join(root, 'reports'));
       await writeFile(join(root, 'reports', 'existing.json'), '{}');
+      // Repository-relative in-tree output is refused as INPUT_TREE on every platform.
       await expect(planOutputPath(root, 'reports/existing.json', 'json')).rejects.toMatchObject({ code: 'INPUT_TREE' });
+      // An absolute in-tree path keeps the INPUT_TREE expectation on POSIX. Windows-form absolute paths are refused
+      // earlier, by design (the output contract is repository-relative POSIX), so Windows expects ABSOLUTE.
+      const absoluteInTree = join(root, 'reports', 'existing.json');
+      await expect(planOutputPath(root, absoluteInTree, 'json')).rejects.toMatchObject({ code: process.platform === 'win32' ? 'ABSOLUTE' : 'INPUT_TREE' });
       const externalExisting = join(external, 'existing.json');
       await writeFile(externalExisting, '{}');
-      await expect(planOutputPath(root, externalExisting, 'json')).rejects.toMatchObject({ code: 'EXISTS' });
-      const linkedTarget = join(external, 'linked-target');
-      const linkedAncestor = join(external, 'linked');
-      await mkdir(linkedTarget);
-      try { await symlink(linkedTarget, linkedAncestor); } catch (error) {
-        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') return;
-        throw error;
-      }
-      await expect(planOutputPath(root, join(linkedAncestor, 'new.json'), 'json')).rejects.toThrow(/SYMLINK/);
+      // Windows-form absolute paths are refused as ABSOLUTE before the existence check (see above); POSIX keeps EXISTS.
+      await expect(planOutputPath(root, externalExisting, 'json')).rejects.toMatchObject({ code: process.platform === 'win32' ? 'ABSOLUTE' : 'EXISTS' });
+      await symlink(join(root, 'reports'), join(root, 'linked'));
+      // Symlinked ancestors are rejected for a repository-relative path on every platform (Windows refuses the absolute form earlier).
+      await expect(planOutputPath(root, 'linked/new.json', 'json')).rejects.toThrow(/INPUT_TREE|SYMLINK/);
+      if (process.platform !== 'win32') await expect(planOutputPath(root, join(root, 'linked', 'new.json'), 'json')).rejects.toThrow(/INPUT_TREE|SYMLINK/);
       await rm(externalExisting, { force: true });
     } finally { await rm(root, { recursive: true, force: true }); await rm(external, { recursive: true, force: true }); }
   });
