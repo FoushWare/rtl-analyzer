@@ -8,7 +8,7 @@
     "rtl:e2e:build": "node scripts/build-e2e-dist.mjs",
     "pretest:e2e:regression": "node scripts/build-e2e-dist.mjs && node scripts/verify-e2e-dist.mjs",
     "rtl:scan": "node packages/rtl-analyzer/dist/cli.js",
-    "rtl:scan:test": "vitest run --config tools/rtl-scanner/vitest.config.ts",
+    "rtl:scan:test": "tsc -p tools/rtl-scanner/tsconfig.json && vitest run --config tools/rtl-scanner/vitest.config.ts",
     "rtl:overlay:test": "tsc -p tools/rtl-scanner/tsconfig.json && vitest run --config tools/rtl-scanner/vitest.config.ts",
     "rtl:scan:typecheck": "tsc -p tools/rtl-scanner/tsconfig.typecheck.json",
     "rtl:scan:build": "npm run build --prefix packages/rtl-analyzer",

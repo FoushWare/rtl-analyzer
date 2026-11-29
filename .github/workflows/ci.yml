@@ -132,5 +132,8 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Build the E2E runtime (the review harness imports it)
+        run: npm run rtl:e2e:build
+
       - name: Review One-by-One and Apply First (diagnostic; known defects)
         run: node tests/e2e/run-review-workflows.mjs
