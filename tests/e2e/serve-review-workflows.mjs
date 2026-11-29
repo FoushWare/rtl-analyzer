@@ -12,8 +12,10 @@ const dashboard=join(dirname(baselineDashboard),'workflow-dashboard');mkdirSync(
 // Repeated expressions across files, plus unsupported content sinks. No working-source writes.
 const sourcePath = join(project, 'apps/invoicing/src/components/InvoiceTable.tsx');
 if(!process.env.RTL_CONTEXTUAL_BASELINE){
-writeFileSync(sourcePath, readFileSync(sourcePath, 'utf8').replace('import { useLocale }', 'import { ReviewTokens } from "./ReviewTokens";\nimport { useLocale }').replace('              {i.id}\n', '              {i.id}<span className="review-extra-id">{i.id}</span><ReviewTokens item={i} />\n'));
-writeFileSync(join(project, 'apps/invoicing/src/components/ReviewTokens.tsx'), 'export function ReviewTokens({item}:{item:{id:string}}){return <><span className="token-one">{item.id}</span><span className="token-two">{item.id}</span></>}\n');
+writeFileSync(sourcePath, readFileSync(sourcePath, 'utf8').replace('import { useLocale }', 'import { ReviewTokens } from "../review/ReviewTokens";\nimport { useLocale }').replace('              {i.id}\n', '              {i.id}<span className="review-extra-id">{i.id}</span><ReviewTokens item={i} />\n'));
+// ReviewTokens lives in its own directory so the partial-write journey can make that directory read-only while the InvoiceTable write succeeds.
+mkdirSync(join(project, 'apps/invoicing/src/review'), { recursive: true });
+writeFileSync(join(project, 'apps/invoicing/src/review/ReviewTokens.tsx'), 'export function ReviewTokens({item}:{item:{id:string}}){return <><span className="token-one">{item.id}</span><span className="token-two">{item.id}</span></>}\n');
 }
 // Review-workflow bindings: explicit JSX source-element bindings, replacing the portable fixture's context-only InvoiceTable mapping.
 // Each binding covers only the expressions inside the named rendered element, so other findings in the same file stay unbound.
@@ -25,8 +27,8 @@ writeFileSync(join(project, 'apps/invoicing/src/components/ReviewTokens.tsx'), '
  reviewConfig.mappings = [
   { source: 'apps/invoicing/src/components/InvoiceTable.tsx', sourceSelector: '.invoice-link', targetSelector: 'tbody tr:first-child .invoice-link', routes: reviewRoutes },
   ...(process.env.RTL_CONTEXTUAL_BASELINE ? [] : [
-   { source: 'apps/invoicing/src/components/ReviewTokens.tsx', sourceSelector: '.token-one', targetSelector: 'tbody tr:first-child .token-one', routes: reviewRoutes },
-   { source: 'apps/invoicing/src/components/ReviewTokens.tsx', sourceSelector: '.token-two', targetSelector: 'tbody tr:first-child .token-two', routes: reviewRoutes },
+   { source: 'apps/invoicing/src/review/ReviewTokens.tsx', sourceSelector: '.token-one', targetSelector: 'tbody tr:first-child .token-one', routes: reviewRoutes },
+   { source: 'apps/invoicing/src/review/ReviewTokens.tsx', sourceSelector: '.token-two', targetSelector: 'tbody tr:first-child .token-two', routes: reviewRoutes },
   ]),
  ];
  writeFileSync(configPath, JSON.stringify(reviewConfig, null, 2));

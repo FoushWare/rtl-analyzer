@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 
 const origin='http://127.0.0.1:4318';
-const invoice='apps/invoicing/src/components/InvoiceTable.tsx',tokens='apps/invoicing/src/components/ReviewTokens.tsx';
+const invoice='apps/invoicing/src/components/InvoiceTable.tsx',tokens='apps/invoicing/src/review/ReviewTokens.tsx';
 const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
 // The dashboard report is a snapshot of the source it scanned, including package.json. When a test changes the project's configured checks,
 // the report is regenerated for the changed project (into a fresh directory, then copied over the served files), exactly as a user would rescan.
@@ -202,7 +202,11 @@ test('unavailable runtime and failed configured checks stay distinct and block f
   const original=readFileSync(join(root,invoice),'utf8');
   const pkgPath=join(root,'package.json'),pkg=readFileSync(pkgPath,'utf8');
   const servers:ReturnType<typeof createServer>[]=[];
-  const open=async()=>{await page.goto('?finding='+encodeURIComponent(f.id),{waitUntil:'domcontentloaded'});await enterReview(page);await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Start new review',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('0 accepted');await expect(page.locator('.component-after .embedded-state')).toHaveAttribute('data-preparation-state','ready',{timeout:90_000});await expect(page.locator('.component-after .embedded-state')).toHaveAttribute('data-state','ready',{timeout:60_000});await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('1 accepted')};
+  const open=async()=>{await page.goto('?finding='+encodeURIComponent(f.id),{waitUntil:'domcontentloaded'});
+    // After the report is regenerated for a changed project, the companion needs a moment to adopt the new source identity; until then the
+    // page says SOURCE UNVERIFIED and starts no preview. Reload until the source is verified (bounded), as a user would.
+    for(let attempt=0;attempt<30&&await page.getByText('SOURCE UNVERIFIED').count()>0;attempt++){await page.waitForTimeout(2000);await page.reload({waitUntil:'domcontentloaded'})}
+    await enterReview(page);await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Start new review',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('0 accepted');await expect(page.locator('.component-after .embedded-state')).toHaveAttribute('data-preparation-state','ready',{timeout:90_000});await expect(page.locator('.component-after .embedded-state')).toHaveAttribute('data-state','ready',{timeout:60_000});await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('1 accepted')};
   try{
     await open();
     await page.route('**/review/workflows/*/prepare-preview',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'PORT_POOL_TEST_HOLD'})}));
@@ -246,15 +250,15 @@ test('partial original-source write remains recoverable through scoped UI rollba
   test.setTimeout(180_000);
   const root=info.config.metadata.portableFixtureRoot as string;if(!root?.includes('rtl-analyzer-e2e-'))throw Error('DISPOSABLE_TARGET_REQUIRED');
   const env=JSON.parse(readFileSync(process.env.RTL_MANUAL_ENVIRONMENT!,'utf8')),report=JSON.parse(readFileSync(join(env.dashboard,'rtl-report.json'),'utf8'));
-  const first=report.findings.find((f:any)=>f.path===invoice&&f.original==='{i.id}'),second=report.findings.find((f:any)=>f.path==='apps/procurement/src/App.tsx'&&f.original==='{o.id}');
+  const first=report.findings.find((f:any)=>f.path===invoice&&f.original==='{i.id}'),second=report.findings.find((f:any)=>f.path===tokens&&f.original==='{item.id}');
   const before=readFileSync(join(root,invoice),'utf8'),secondBefore=readFileSync(join(root,second.path),'utf8'),directory=dirname(join(root,second.path)),mode=statSync(directory).mode&0o777;
   try{
     await page.goto('?finding='+encodeURIComponent(first.id),{waitUntil:'domcontentloaded'});await enterReview(page,'apply-first');await expect(page.locator('.session-identity')).toHaveAttribute('title','Prepare all, then review');await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Start new review',exact:true}).click();
     await expect(page.getByRole('button',{name:'Approve fix',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('1 accepted');
-    await page.locator('button.file').filter({hasText:'App.tsx'}).filter({hasText:'App.tsx'}).click();
+    await page.locator('button.file').filter({hasText:'ReviewTokens.tsx'}).click();
     await page.locator('button.finding').filter({hasText:second.path+':'+second.range.start.line+':'+second.range.start.column}).click();await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('2 accepted');
-    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Passed',{timeout:120_000});
-    chmodSync(directory,0o500);page.on('dialog',d=>d.accept());await page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/}).click();await expect(page.getByRole('dialog').getByText('EACCES')).toBeVisible();await page.getByRole('button',{name:'Back to review',exact:true}).click();await expect(page.locator('.decision-card .source-context-status')).toContainText('Source apply incomplete');
+    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Limited validation',{timeout:120_000});await page.getByRole('dialog').getByRole('button',{name:'Back to review',exact:true}).click();
+    chmodSync(directory,0o500);page.on('dialog',d=>d.accept());await page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/}).click();await page.getByRole('button',{name:'Apply to source',exact:true}).click();await expect(page.getByRole('dialog').getByText('EACCES')).toBeVisible();await page.getByRole('button',{name:'Back to review',exact:true}).click();await expect(page.locator('.decision-card .source-context-status')).toContainText('Source apply incomplete');
     expect(readFileSync(join(root,invoice),'utf8')).not.toBe(before);expect(readFileSync(join(root,second.path),'utf8')).toBe(secondBefore);
     await page.screenshot({path:info.outputPath('partial-apply.png'),fullPage:true});
     chmodSync(directory,mode);
