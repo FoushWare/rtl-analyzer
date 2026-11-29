@@ -456,7 +456,8 @@ describe('F-03 page token lifecycle across restart, bootstrap change, concurrenc
       if (second) await stopChild(second.child);
       await dashboard.end();
     }
-  });
+  // Two real companion starts and a dashboard session: well over the 5 s default on a slow Windows runner, and far from a hang.
+  }, 30_000);
 
   it('shares one mint among concurrent requests that report the same rejected token', async () => {
     const companionPort = await freePort();

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -102,7 +102,15 @@ describe('standalone CLI defaults', () => {
     const discovered = await discover(root);
     expect(discovered.files).toEqual(['src/styles.css']);
     const output = io();
-    expect(await main(['scan', root, '--format', 'dashboard', '--output-dir', outputDir], output.io)).toBe(0);
+    const exit = await main(['scan', root, '--format', 'dashboard', '--output-dir', outputDir], output.io);
+    if (process.platform === 'win32') {
+      // Report output is refused on Windows in this release: exit 2, the documented message, and the (pre-created, empty) output directory stays empty.
+      expect(exit).toBe(2);
+      expect(output.stderr.join('\n')).toContain('unsupported platform/filesystem profile');
+      expect(await readdir(outputDir)).toEqual([]);
+    } else {
+      expect(exit).toBe(0);
+    }
     expect(output.stderr.some(line => line.startsWith('Dashboard:'))).toBe(false);
   });
 
