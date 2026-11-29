@@ -322,7 +322,7 @@ export async function planGuidedStartSet(report: DiscoveryReport, root: string, 
   if (!verdict.eligible) return { ok: false, errors: [verdict.failure?.message ?? 'The generated preview configuration is not supported for this project.'] };
 
   const configDigest = hash(`preview-config\0${configText}`);
-  const writes = ['Runtime preview configuration under .rtl-preview/ in the project (generated; removed when the preview stops).'];
+  const writes = ['Generated runtime files under .rtl-preview/ and .rtl-vite-cache/ in the project. They are kept after the preview stops and are safe to delete.'];
   const plans: GuidedPlan[] = chosen.map(({ app, answers }, index) => {
     const ltr = new URL(answers.ltrRoute, 'http://127.0.0.1');
     return {

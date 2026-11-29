@@ -682,7 +682,7 @@ export const CONTROLS_SCRIPT = String.raw`(function () {
         box.appendChild(facts);
       });
       var shared = el('dl', undefined, 'rtl-preview-facts');
-      [['Applications', set.plans.length + ' start together'], ['Temporary configuration', 'Generated for this run only; no rtl-preview.config.json is written'], ['Project scripts', 'Run only after you approve below']].forEach(function (pair) {
+      [['Applications', set.plans.length + ' start together'], ['Temporary configuration', 'Generated for this run only; no rtl-preview.config.json is written'], ['Writes', (set.plans[0] && set.plans[0].writes ? set.plans[0].writes.join(' ') : 'Generated runtime files under .rtl-preview/ in the project.')], ['Project scripts', 'Run only after you approve below']].forEach(function (pair) {
         shared.appendChild(el('dt', pair[0]));
         shared.appendChild(el('dd', pair[1]));
       });
