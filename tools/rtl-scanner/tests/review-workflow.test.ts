@@ -7,6 +7,7 @@ import { scan } from '../src/scan.js';
 import { composeWorkflowFile, ReviewWorkflowStore } from '../src/review-workflow.js';
 import { ApplyAuditStore, ControlledApplyService } from '../src/controlled-apply.js';
 import type { PatchRequest } from '../src/review-session.js';
+import { SECURE_FILE_ACCESS } from './support/secure-access.js';
 const file = 'apps/invoicing/src/components/InvoiceTable.tsx';
 const patch = (startOffset: number, endOffset: number, before: string, replacement: string): PatchRequest => ({findingId:'test',path:file,startOffset,endOffset,expectedSha256:hash(before),replacement});
 async function fixture() {
@@ -42,7 +43,7 @@ describe('multi-finding workflow safety',()=>{
       expect(w.entries.every(e=>e.decision==='Pending')).toBe(true);expect(await readFile(join(root,file),'utf8')).toBe(before);
     }finally{await rm(root,{recursive:true,force:true})}
   });
-  for(const mode of ['one-by-one','apply-first'] as const)it(mode+' resumes a verified rollback as idempotent analysis only, retaining immutable history',async()=>{
+  for(const mode of ['one-by-one','apply-first'] as const)it.skipIf(!SECURE_FILE_ACCESS)(mode+' resumes a verified rollback as idempotent analysis only, retaining immutable history',async()=>{
     const {root,store,apply}=await fixture();try{
       const second='apps/invoicing/src/components/Other.tsx';await writeFile(join(root,second),'export const Other=({a}:{a:{id:string}})=><span>{a.id}</span>;');
       const report=await scan(root),old=await store.begin({...report,mode:'one-by-one',scope:mode==='apply-first'?[file,second]:[]});
@@ -94,7 +95,7 @@ describe('multi-finding workflow safety',()=>{
       await expect(store.change(w.id,supported[0].finding.id,{action:'Rejected'})).rejects.toThrow('STALE_ORIGINAL_SOURCE');
     }finally{if(candidateRoot)await rm(candidateRoot,{recursive:true,force:true});await rm(root,{recursive:true,force:true})}
   });
-  it('journals multi-file writes, resumes idempotently, and refuses rollback over later edits',async()=>{
+  it.skipIf(!SECURE_FILE_ACCESS)('journals multi-file writes, resumes idempotently, and refuses rollback over later edits',async()=>{
     const {root,apply,audit}=await fixture();try{
       const before=await readFile(join(root,file),'utf8');const second='apps/invoicing/src/components/Other.tsx';await writeFile(join(root,second),'export const value=1;');const files=[{path:file,before,after:before+'// accepted'},{path:second,before:'export const value=1;',after:'export const value=2;'}];
       const receipts=await apply.applyAcceptedFiles('op',files,'APPLY_CONFIRMED');

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ApplyAuditStore, ControlledApplyService, APPLY_CONFIRMATION } from '../src/controlled-apply.js';
 import { REVIEW_SOURCE, type PatchRequest, type ReviewRecord } from '../src/review-session.js';
 import { evidenceIntegrity, type EvidenceSnapshot } from '../src/evidence-store.js';
+import { SECURE_FILE_ACCESS } from './support/secure-access.js';
 
 // Receipt ownership: an audit store and backup root can be shared by several project copies on one machine (the
 // default is per user). A receipt written for one copy must never be eligible for, or executable in, another copy, even
@@ -47,7 +48,7 @@ async function twoCopies() {
   return { a, b, evidence, reviewRecord, auditPath, backupRoot, cleanup };
 }
 
-describe('rollback receipt ownership', () => {
+describe.skipIf(!SECURE_FILE_ACCESS)('rollback receipt ownership', () => {
   it('a receipt from copy A is not eligible in copy B, even with identical paths and bytes', async () => {
     const f = await twoCopies();
     try {

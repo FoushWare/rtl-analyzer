@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ApplyAuditStore, ControlledApplyService, APPLY_CONFIRMATION } from '../src/controlled-apply.js';
 import { REVIEW_SOURCE, type PatchRequest, type ReviewRecord } from '../src/review-session.js';
 import { evidenceIntegrity, type EvidenceSnapshot } from '../src/evidence-store.js';
+import { SECURE_FILE_ACCESS } from './support/secure-access.js';
 
 // Rollback eligibility is decided by the verified apply receipt in the audit log, not by the review record's approval
 // status. The apply itself still requires an Approved record and validated evidence; rollback does not need to re-prove
@@ -36,7 +37,7 @@ async function fixture() {
   return { root, service, evidence, reviewRecord };
 }
 
-describe('rollback eligibility', () => {
+describe.skipIf(!SECURE_FILE_ACCESS)('rollback eligibility', () => {
   it('is eligible for a change the tool applied, without requiring the review record to still be Approved', async () => {
     const f = await fixture();
     try {

@@ -8,6 +8,7 @@ import { ApplyAuditStore, APPLY_CONFIRMATION, ControlledApplyService } from '../
 import { evidenceIntegrity, type EvidenceSnapshot } from '../src/evidence-store.js';
 import { OWNER_MARKER, REVIEW_SOURCE, createReviewSession, disposeReviewSession, processStartTime, sweepOrphanedReviewWorkspaces, type PatchRequest, type ReviewIdentity, type ReviewRecord, type ReviewSession } from '../src/review-session.js';
 import { ReviewWorkflowStore, type ReviewWorkflow } from '../src/review-workflow.js';
+import { SECURE_FILE_ACCESS } from './support/secure-access.js';
 
 // Every fixture is a disposable directory under the OS temporary directory, removed in `finally`.
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -146,7 +147,7 @@ describe('durable rollback backups', () => {
     } finally { await rm(f.root, { recursive: true, force: true }); await rm(join(backups, '..'), { recursive: true, force: true }); }
   });
 
-  it('rolls back a receipt whose backup lives at a legacy temporary location after the default changed', async () => {
+  it.skipIf(!SECURE_FILE_ACCESS)('rolls back a receipt whose backup lives at a legacy temporary location after the default changed', async () => {
     const legacy = join(await mkdtemp(join(tmpdir(), 'rtl-legacy-backups-')), 'legacy');
     const f = await applyFixture(legacy);
     try {

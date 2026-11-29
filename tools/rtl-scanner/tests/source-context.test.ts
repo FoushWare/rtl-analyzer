@@ -6,8 +6,9 @@ import { scan } from '../src/scan.js';
 import { ReviewWorkflowStore, composeWorkflowFile } from '../src/review-workflow.js';
 import { ControlledApplyService, ApplyAuditStore } from '../src/controlled-apply.js';
 import { verifiedSourceTransition, reconcileSelectedFinding } from '../src/source-context.js';
+import { SECURE_FILE_ACCESS } from './support/secure-access.js';
 
-it('authorizes only the exact receipt-bound source transition, preserving historical identity and refusing external edits and added scan inputs',async()=>{
+it.skipIf(!SECURE_FILE_ACCESS)('authorizes only the exact receipt-bound source transition, preserving historical identity and refusing external edits and added scan inputs',async()=>{
   const root=await realpath(await mkdtemp(join(tmpdir(),'rtl-context-transition-'))),path='apps/invoicing/src/components/InvoiceTable.tsx';
   try{
     await mkdir(join(root,'apps/invoicing/src/components'),{recursive:true});await mkdir(join(root,'libs'));
