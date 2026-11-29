@@ -179,10 +179,16 @@ export async function runDefaultDashboard(options: DefaultDashboardOptions = {})
   };
 
   if (!eligibility.eligible) {
-    if (interactive) return runSession(options, outputDir, dashboardPath, code, { initial: { state: 'unsupported', failure: eligibility.failure }, interactive: true });
-    output.writeStderr(`Live Preview Unavailable: ${eligibility.failure.message} The static report is available.`);
-    // Read-only: names the project's applications and what each still lacks. Nothing is started or written.
-    for (const line of await discoverySummary(root, preview.discover)) output.writeStderr(line);
+    // --no-project-scripts also turns Guided Setup off: it can start a project script after approval, and the opt-out forbids that.
+    if (preview.optOut) {
+      output.writeStderr('Live preview not started: project scripts are disabled by --no-project-scripts. The static report is available.');
+    } else if (interactive) {
+      return runSession(options, outputDir, dashboardPath, code, { initial: { state: 'unsupported', failure: eligibility.failure }, interactive: true });
+    } else {
+      output.writeStderr(`Live Preview Unavailable: ${eligibility.failure.message} The static report is available.`);
+      // Read-only: names the project's applications and what each still lacks. Nothing is started or written.
+      for (const line of await discoverySummary(root, preview.discover)) output.writeStderr(line);
+    }
   } else {
     const decision = await decidePreviewConsent(eligibility, {
       authorized: preview.authorized,

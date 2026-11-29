@@ -155,6 +155,16 @@ describe('default workflow preview consent (milestone 1)', () => {
     expect(result.opened).toHaveLength(1);
   });
 
+  it('--no-project-scripts also turns Guided Setup off in an interactive run: no session, static report only', async () => {
+    const result = await runWith({ inspect: async () => ({ eligible: false, failure: { code: 'PREVIEW_CONFIGURATION_MISSING', message: 'No rtl-preview.config.json.' } }), interactive: true, optOut: true });
+    expect(result.code).toBe(0);
+    expect(result.output.stderr.join('\n')).toContain('project scripts are disabled by --no-project-scripts');
+    expect(result.output.stderr.join('\n')).not.toContain('Live preview ready');
+    // The static dashboard file is opened; no dashboard session server is started.
+    expect(result.opened).toHaveLength(1);
+    expect(String(result.opened[0])).toMatch(/rtl-report-dashboard\.html$/);
+  });
+
   it('keeps dashboard HTML off stdout and reports the report file path, even when non-interactive', async () => {
     const result = await runWith({ inspect: async () => eligible, interactive: false, optOut: true });
     expect(result.code).toBe(0);
