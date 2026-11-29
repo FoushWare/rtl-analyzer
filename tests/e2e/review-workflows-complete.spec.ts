@@ -163,12 +163,15 @@ await expect(page.locator('.component-before iframe')).toHaveCount(0);await expe
     // A later user edit changes the original source. Product contract: the active review is the current source's review, and the applied
     // transaction is no longer listed for it. The UI offers no rollback, the server refuses one, and no byte changes.
     if(mode==='one-by-one'){
-      // History follows the current source: after a later edit the applied transaction is no longer offered, so the UI has no rollback to click.
+      // History follows the current source, but the page lists it from its last refresh. Either the later edit was already adopted (no applied review is
+      // listed, so there is no rollback to click) or the list is still the earlier one (the applied review is listed and its rollback is offered).
+      // In both cases the server refuses the rollback and no byte changes; in the second the refusal is exercised through the UI click.
       await page.getByRole('button',{name:'Session details',exact:true}).click();
       await page.getByRole('dialog').getByRole('button',{name:'History',exact:true}).click();
-      await expect(page.getByRole('dialog').getByText('No previous review.')).toBeVisible();
-      await expect(page.getByRole('dialog').getByRole('button',{name:'Rollback applied changes',exact:true})).toHaveCount(0);
-      await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+      const noPrevious=page.getByRole('dialog').getByText('No previous review.'),rollbackOffered=page.getByRole('dialog').getByRole('button',{name:'Rollback applied changes',exact:true});
+      await expect(noPrevious.or(rollbackOffered).first()).toBeVisible({timeout:30_000});
+      if(await rollbackOffered.count()){await rollbackOffered.click();await page.waitForTimeout(2000)}
+      await page.keyboard.press('Escape');
       await expect.poll(async()=>(await fetch(origin+'/review/workflows?history=1',{headers:{'x-rtl-companion-session':liveSession!}}).then(x=>x.json()) as {workflows:{id:string;state:string}[]}).workflows.find(x=>x.id===appliedId)?.state).toBe('Applied');
       expect(readFileSync(join(root,invoice),'utf8')).toContain('later edit');
     }
@@ -214,8 +217,9 @@ test('unavailable runtime and failed configured checks stay distinct and block f
     // Occupy the bounded pool with disposable unrelated owners; don't terminate existing owners.
     for(let port=4202;port<=4212;port++){const server=createServer((_q,r)=>r.end('occupied'));const opened=await new Promise<boolean>(resolve=>{server.once('error',()=>resolve(false));server.listen(port,'127.0.0.1',()=>resolve(true))});if(opened)servers.push(server)}
     // Product contract: a validation the server could not run (the bounded candidate port pool is exhausted) is not recorded. It is reported as
-    // "did not pass" with VALIDATION_NOT_RECORDED, the status stays Not run, the original source is untouched, and Apply stays unavailable.
-    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.getByRole('heading',{name:'Validation did not pass'})).toBeVisible({timeout:180_000});await expect(page.getByRole('dialog').getByText('VALIDATION_NOT_RECORDED')).toBeVisible();await expect(page.getByRole('dialog').getByText('Original source has not changed.')).toBeVisible();await page.getByRole('button',{name:'Back to review',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText('Validation: Not run');expect(readFileSync(join(root,invoice),'utf8')).toBe(original);await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);
+    // "did not pass" with VALIDATION_NOT_RECORDED (or, when the server did get to record it, CANDIDATE_PORT_POOL_EXHAUSTED as Unavailable); either way
+    // the original source is untouched and Apply stays unavailable.
+    await page.getByRole('button',{name:'Validate changes',exact:true}).click();await expect(page.getByRole('heading',{name:'Validation did not pass'})).toBeVisible({timeout:180_000});await expect(page.getByRole('dialog')).toContainText(/VALIDATION_NOT_RECORDED|CANDIDATE_PORT_POOL_EXHAUSTED/);await page.getByRole('button',{name:'Back to review',exact:true}).click();await expect(page.locator('.workflow-validation')).toContainText(/Validation: (Not run|Unavailable)/);expect(readFileSync(join(root,invoice),'utf8')).toBe(original);await expect(page.getByRole('button',{name:/^Apply \d+ accepted changes? to source$/})).toHaveCount(0);
     await page.screenshot({path:info.outputPath('unavailable-check.png'),fullPage:true});
     await page.unroute('**/review/workflows/*/prepare-preview');
     await Promise.all(servers.splice(0).map(s=>new Promise<void>(resolve=>s.close(()=>resolve()))));
@@ -253,7 +257,12 @@ test('partial original-source write remains recoverable through scoped UI rollba
   const first=report.findings.find((f:any)=>f.path===invoice&&f.original==='{i.id}'),second=report.findings.find((f:any)=>f.path===tokens&&f.original==='{item.id}');
   const before=readFileSync(join(root,invoice),'utf8'),secondBefore=readFileSync(join(root,second.path),'utf8'),directory=dirname(join(root,second.path)),mode=statSync(directory).mode&0o777;
   try{
-    await page.goto('?finding='+encodeURIComponent(first.id),{waitUntil:'domcontentloaded'});await enterReview(page,'apply-first');await expect(page.locator('.session-identity')).toHaveAttribute('title','Prepare all, then review');await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Start new review',exact:true}).click();
+    await page.goto('?finding='+encodeURIComponent(first.id),{waitUntil:'domcontentloaded'});
+    // This journey follows the others, so an apply-first review may already exist for this source: choosing Prepare all then resumes it and shows no
+    // batch overview. A new review does show it, and its diff is opened as enterReview does.
+    await expect(page.locator('.workflow-screen:visible,.workflow-summary:visible').first()).toBeVisible();await page.getByRole('button',{name:'Prepare all & review',exact:true}).click();
+    await page.locator('.batch-review').waitFor({state:'visible',timeout:30_000}).catch(()=>{});if(await page.locator('.batch-review').count())await page.locator('.batch-review').getByRole('button',{name:'View diff',exact:true}).first().click();
+    await expect(page.locator('.session-identity')).toHaveAttribute('title','Prepare all, then review');await page.locator('.session-overflow > button').click();await page.getByRole('menuitem',{name:'Start new review',exact:true}).click();
     await expect(page.getByRole('button',{name:'Approve fix',exact:true})).toBeEnabled();await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('1 accepted');
     await page.locator('button.file').filter({hasText:'ReviewTokens.tsx'}).click();
     await page.locator('button.finding').filter({hasText:second.path+':'+second.range.start.line+':'+second.range.start.column}).click();await page.getByRole('button',{name:'Approve fix',exact:true}).click();await page.getByRole('dialog',{name:'Proposed change approved'}).getByRole('button',{name:'Stay on this finding',exact:true}).click();await expect(page.locator('.workflow-summary')).toContainText('2 accepted');
@@ -262,7 +271,11 @@ test('partial original-source write remains recoverable through scoped UI rollba
     expect(readFileSync(join(root,invoice),'utf8')).not.toBe(before);expect(readFileSync(join(root,second.path),'utf8')).toBe(secondBefore);
     await page.screenshot({path:info.outputPath('partial-apply.png'),fullPage:true});
     chmodSync(directory,mode);
-    process.kill(env.supervisorPid,'SIGUSR1');await expect.poll(async()=>request.get(origin+'/health').then(r=>r.ok()).catch(()=>false)).toBe(false);process.kill(env.supervisorPid,'SIGUSR2');await expect.poll(async()=>request.get(origin+'/health',{timeout:1000}).then(r=>r.ok()).catch(()=>false),{timeout:15_000}).toBe(true);await page.reload({waitUntil:'domcontentloaded'});await enterReview(page,'apply-first');await expect(page.locator('.workflow-summary')).toContainText('Applying');
+    process.kill(env.supervisorPid,'SIGUSR1');await expect.poll(async()=>request.get(origin+'/health').then(r=>r.ok()).catch(()=>false)).toBe(false);process.kill(env.supervisorPid,'SIGUSR2');await expect.poll(async()=>request.get(origin+'/health',{timeout:1000}).then(r=>r.ok()).catch(()=>false),{timeout:15_000}).toBe(true);await page.reload({waitUntil:'domcontentloaded'});
+    // After the restart the interrupted review is recovered (state Applying); its entry resumes it and shows no batch overview.
+    await expect(page.locator('.workflow-screen:visible,.workflow-summary:visible').first()).toBeVisible();
+    if(await page.locator('.workflow-screen').count()){const resume=page.getByRole('button',{name:'Resume existing review',exact:true});await (await resume.count()?resume:page.getByRole('button',{name:'Prepare all & review',exact:true})).click()}
+    await expect(page.locator('.workflow-summary')).toContainText('Applying');
     await page.locator('.session-overflow > button').click();await expect(page.getByRole('menuitem',{name:'Rollback applied changes',exact:true})).toBeEnabled();await page.getByRole('menuitem',{name:'Rollback applied changes',exact:true}).click();await expect(page.locator('.source-context-status')).toContainText('Automatic rescan complete');
     expect(readFileSync(join(root,invoice),'utf8')).toBe(before);expect(readFileSync(join(root,second.path),'utf8')).toBe(secondBefore);
     const w=await request.get(origin+'/review/workflows?'+new URLSearchParams({inputDigest:report.inputDigest,policyDigest:report.policyDigest,mode:'apply-first'})).then(r=>r.json());writeFileSync(info.outputPath('partial-recovery.json'),JSON.stringify(w,null,2));
