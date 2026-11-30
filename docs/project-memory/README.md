@@ -8,6 +8,7 @@ Durable navigation for Codex sessions. Read this index first; source code, manif
 
 ## Documents
 
+- [rtl-analyzer 0.8.1 release notes](../releases/rtl-analyzer-0.8.1.md) — documentation-only patch: README video tutorials (English and Arabic).
 - [rtl-analyzer 0.8.0 release notes](../releases/rtl-analyzer-0.8.0.md) — Guided Setup, multi-application Live Preview, shared-library Apply acknowledgement, standalone repository (no submodule); verification in [release verification](../verification/v0.8.0-release-verification-2026-11-28.md) and the [A9 inventory](../verification/v0.8.0-a9-migration-inventory-2026-11-29.md).
 
 - [v0.8.0 Phase B multi-application backend](../verification/v0.8.0-phase-b-backend-2026-11-28.md) — **2026-11-28, local working tree, not committed**: B1–B5 in overlay with tests; B7 HTTP-level acceptance passed on a scratch build; pinned companion lacks the application-start route and the config digest (needs approval); B3/B4 Apply wiring and B6 UI remain.
