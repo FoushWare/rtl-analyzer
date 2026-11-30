@@ -110,20 +110,19 @@ Trusted project roots and ancestors must be protected against hostile concurrent
 
 ## Build, pack and verify
 
-This existing public package bundles the pinned Analyzer implementation at build time. Consumers do not clone a repository, download source, or install `@atlas/rtl-scanner`. That internal manifest is private.
+This public package is built at build time from this repository's own scanner source (`tools/rtl-scanner`); there is no submodule. Consumers do not clone a repository, download source, or install `@atlas/rtl-scanner`. That internal manifest is private.
 
 ```sh
-git clone --recurse-submodules https://github.com/FoushWare/rtl-analyzer.git
+git clone https://github.com/FoushWare/rtl-analyzer.git
 cd rtl-analyzer
-git submodule update --init
 npm ci
 npm run rtl:scan:typecheck
 npm run rtl:scan:test
 npm run rtl:cli:package:smoke
 ```
 
-For a published release checkout, select `v0.5.0` before updating submodules. The smoke command builds/packs, installs the tarball outside both repositories and exercises the wrapper's scan/preview routes, both review modes, accepted-only Apply and exact rollback. It requires free test ports, Python 3 and installed Chromium (`npx playwright install chromium`). The implementation pin and source lineage are recorded in package metadata; `prepack` refuses a mismatched or modified implementation and removes stale generated modules.
+The smoke command builds/packs, installs the tarball outside both repositories and exercises the wrapper's scan/preview routes, both review modes, accepted-only Apply and exact rollback. It requires free test ports, Python 3 and installed Chromium (`npx playwright install chromium`). The build records the hash of every compiled source module in the provenance file, and `prepack` removes stale generated modules.
 
-Only `dist/*.js`, the package README, package metadata and the MIT license enter npm. Examples, source, tests, videos, reports, backups, local state, credentials and dependencies stay outside the tarball. The repository root is private. Development uses a Git submodule to avoid maintaining a copied second implementation.
+Only `dist/*.js`, the package README, package metadata and the MIT license enter npm. Examples, source, tests, videos, reports, backups, local state, credentials and dependencies stay outside the tarball. The repository root is private. The scanner source lives only in `tools/rtl-scanner`.
 
 Report publication and protected source operations use the trusted POSIX filesystem profile. The installed wrapper journey passes on macOS and Linux with Chromium/npm. Windows CI fails on unsupported POSIX/path behavior, and protected Windows operations remain unsupported. Safari, other package managers and an existing real-world project acceptance are not certified. A scan is read-only; generated reports embed source only when `--embed-source-snippets` is requested.

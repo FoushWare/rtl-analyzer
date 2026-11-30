@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -102,7 +102,15 @@ describe('standalone CLI defaults', () => {
     const discovered = await discover(root);
     expect(discovered.files).toEqual(['src/styles.css']);
     const output = io();
-    expect(await main(['scan', root, '--format', 'dashboard', '--output-dir', outputDir], output.io)).toBe(0);
+    const exit = await main(['scan', root, '--format', 'dashboard', '--output-dir', outputDir], output.io);
+    if (process.platform === 'win32') {
+      // Report output is refused on Windows in this release: exit 2, the documented message, and the (pre-created, empty) output directory stays empty.
+      expect(exit).toBe(2);
+      expect(output.stderr.join('\n')).toContain('unsupported platform/filesystem profile');
+      expect(await readdir(outputDir)).toEqual([]);
+    } else {
+      expect(exit).toBe(0);
+    }
     expect(output.stderr.some(line => line.startsWith('Dashboard:'))).toBe(false);
   });
 
@@ -153,6 +161,16 @@ describe('default workflow preview consent (milestone 1)', () => {
     expect(result.args).toContain('--embed-source-snippets');
     expect(result.output.stderr.join('\n')).toContain('Live Preview Unavailable: No rtl-preview.config.json.');
     expect(result.opened).toHaveLength(1);
+  });
+
+  it('--no-project-scripts also turns Guided Setup off in an interactive run: no session, static report only', async () => {
+    const result = await runWith({ inspect: async () => ({ eligible: false, failure: { code: 'PREVIEW_CONFIGURATION_MISSING', message: 'No rtl-preview.config.json.' } }), interactive: true, optOut: true });
+    expect(result.code).toBe(0);
+    expect(result.output.stderr.join('\n')).toContain('project scripts are disabled by --no-project-scripts');
+    expect(result.output.stderr.join('\n')).not.toContain('Live preview ready');
+    // The static dashboard file is opened; no dashboard session server is started.
+    expect(result.opened).toHaveLength(1);
+    expect(String(result.opened[0])).toMatch(/rtl-report-dashboard\.html$/);
   });
 
   it('keeps dashboard HTML off stdout and reports the report file path, even when non-interactive', async () => {

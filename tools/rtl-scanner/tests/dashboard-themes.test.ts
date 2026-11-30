@@ -1,0 +1,5 @@
+import {it,expect} from 'vitest';import {themes,dashboardThemeTokens,dashboardThemeDefinitions,themeClientSource} from '../src/dashboard-themes.js';
+it('keeps literal Studio colors as defaults and emits named semantic alternatives without touching embedded project data',()=>{
+ const source='.panel{background:#060d1a;color:#f4f7ff;border-color:#526d91}.highlight{background:#9d4edd88}';
+ const css=dashboardThemeTokens(source),definitions=dashboardThemeDefinitions();expect(css).toContain('background:var(--rtl-060d1a)');expect(definitions).toContain('--rtl-060d1a:#060d1a');expect(definitions).toContain('html[data-theme="github"]');expect(definitions).toContain('--theme-text:#1f2328');expect(themes.map(t=>t.name)).toEqual(['Studio Dark','Dracula','Nord','Solarized Light','GitHub Light']);expect(themeClientSource).toContain('menuitemradio');expect(themeClientSource).toContain("localStorage.setItem('rtl-color-theme',saved)");expect(themeClientSource).not.toContain('contentDocument');expect(themeClientSource).toContain("check.setAttribute('aria-hidden','true')");
+});

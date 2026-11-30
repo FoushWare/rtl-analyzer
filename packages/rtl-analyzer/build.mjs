@@ -1,28 +1,28 @@
-// Compile one pinned implementation, then overlay the existing consumer router.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// Compile the canonical scanner sources of this repository, then overlay the consumer router modules.
+// No Atlas submodule, pinned commit or Git object is read: the build is reproducible from this repository alone.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const packageDir=dirname(fileURLToPath(import.meta.url)),repo=resolve(packageDir,'../..');
-const implementation=join(repo,'implementation');
-const expected=JSON.parse(readFileSync(join(packageDir,'package.json'),'utf8')).rtlAnalyzerImplementation.commit;
-const overlayModules=['standalone-cli.ts','preview-orchestrator.ts','preview-services.ts','preview-dependencies.ts','preview-diagnostics.ts','dashboard-session.ts','dashboard-controls.ts'];
-const git=(args)=>execFileSync('git',args,{cwd:implementation,encoding:'utf8'}).trim();
-if(git(['rev-parse','HEAD'])!==expected)throw Error('Implementation commit mismatch; run git submodule update --init');
-if(git(['status','--porcelain','--untracked-files=no']))throw Error('Implementation has tracked changes; refusing an unverifiable build');
-const staging=mkdtempSync(join(packageDir,'.build-source-'));
-try{
- const prefix='tools/rtl-scanner/src/';
- // Read the pinned Git objects, so untracked/ignored files cannot enter the build.
- for(const path of git(['ls-tree','-r','--name-only',expected,'--',prefix]).split('\n')){
-  if(!path.endsWith('.ts'))continue;
-  const target=join(staging,path.slice(prefix.length));mkdirSync(dirname(target),{recursive:true});
-  writeFileSync(target,execFileSync('git',['show',`${expected}:${path}`],{cwd:implementation}));
- }
- // Overlay-owned modules are copied from the working tree; each must be absent from the pinned implementation.
- const pinned=new Set(git(['ls-tree','-r','--name-only',expected,'--',prefix]).split('\n').map(p=>p.slice(prefix.length)));
- for(const name of overlayModules){if(pinned.has(name))throw Error(`Overlay module collides with pinned implementation: ${name}`);cpSync(join(repo,prefix,name),join(staging,name));}
- // dist is generated output, never a source input. Remove stale modules before packing.
- rmSync(join(packageDir,'dist'),{recursive:true,force:true});
- execFileSync(process.execPath,[join(repo,'node_modules/typescript/bin/tsc'),'--project',join(packageDir,'tsconfig.json'),'--rootDir',staging],{cwd:packageDir,stdio:'inherit'});
-}finally{rmSync(staging,{recursive:true,force:true})}
+
+const packageDir = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(packageDir, '../..');
+const sourceDir = join(repo, 'tools/rtl-scanner/src');
+const baseModules = JSON.parse(readFileSync(join(packageDir, 'base-modules.json'), 'utf8')).modules;
+const overlayModules = ['standalone-cli.ts', 'preview-orchestrator.ts', 'preview-services.ts', 'preview-dependencies.ts', 'preview-diagnostics.ts', 'dashboard-session.ts', 'dashboard-controls.ts', 'preview-discovery.ts', 'guided-setup.ts', 'locale-detection.ts', 'readiness-detection.ts', 'preview-detection.ts', 'preview-stages.ts', 'preview-applications.ts', 'shared-impact.ts'];
+
+for (const name of overlayModules) {
+  if (baseModules.includes(name)) throw Error(`Overlay module is also a base module: ${name}`);
+}
+const missing = [...baseModules, ...overlayModules].filter(name => !existsSync(join(sourceDir, name)));
+if (missing.length) throw Error(`Scanner source missing from ${sourceDir}: ${missing.join(', ')}`);
+
+const staging = mkdtempSync(join(packageDir, '.build-source-'));
+try {
+  for (const name of [...baseModules, ...overlayModules]) cpSync(join(sourceDir, name), join(staging, name));
+  // dist is generated output, never a source input. Remove stale modules before compiling.
+  rmSync(join(packageDir, 'dist'), { recursive: true, force: true });
+  execFileSync(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--project', join(packageDir, 'tsconfig.json'), '--rootDir', staging], { cwd: packageDir, stdio: 'inherit' });
+} finally {
+  rmSync(staging, { recursive: true, force: true });
+}

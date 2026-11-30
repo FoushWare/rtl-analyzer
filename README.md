@@ -2,7 +2,15 @@
 
 Find direction-dependent styles, inspect suggested fixes, and review changes for RTL and LTR interfaces.
 
-[Quick start](#quick-start) · [Workflow](#how-a-review-works) · [Example projects](#example-projects) · [Limits](#what-is-and-is-not-covered) · [Advanced setup guide](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md)
+[Quick start](#quick-start) · [Video tutorials](#video-tutorials) · [Workflow](#how-a-review-works) · [Example projects](#example-projects) · [Limits](#what-is-and-is-not-covered) · [Advanced setup guide](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md)
+
+## Video tutorials
+
+| English | العربية |
+| :--- | :--- |
+| [![RTL Analyzer Tutorial: Find and Fix RTL Issues in React, Step by Step (English)](https://raw.githubusercontent.com/FoushWare/rtl-analyzer/main/docs/images/readme/tutorial-english-play.png)](https://www.youtube.com/watch?v=mJ5Zv_4z_7w) | [![RTL Analyzer بالعربي: اكتشف وحل مشاكل RTL في React خطوة بخطوة](https://raw.githubusercontent.com/FoushWare/rtl-analyzer/main/docs/images/readme/tutorial-arabic-play.png)](https://www.youtube.com/watch?v=ozq6nw_e7Uw) |
+| **RTL Analyzer Tutorial: Find & Fix RTL Issues in React, Step by Step.** Scan a React project, review the findings and apply fixes. | **RTL Analyzer بالعربي: اكتشف وحل مشاكل RTL في React خطوة بخطوة.** مسح مشروع React ومراجعة النتائج وتطبيق الإصلاحات. |
+| [Watch on YouTube](https://www.youtube.com/watch?v=mJ5Zv_4z_7w) | [شاهد على YouTube](https://www.youtube.com/watch?v=ozq6nw_e7Uw) |
 
 ## Quick start
 
@@ -18,7 +26,7 @@ This scans the current directory, writes the reports to a temporary folder outsi
 
 - **Dashboard:** the scan summary, the findings, and a shareable report.
 - **Fix Studio:** open a finding to compare the original and the suggested change, then approve, validate, or roll back.
-- **Live Before/After** starts your project's development server for you. This works for projects that ship a `rtl-preview.config.json` (see [Project scripts](#project-scripts)). Install the project's dependencies first; if they are missing, the dashboard says so and the static report stays available.
+- **Live Before/After** starts your project's development server for you. This works for projects that ship a `rtl-preview.config.json` (see [Project scripts](#project-scripts)), or that you set up in the dashboard with [Guided Setup](#guided-setup-no-configuration-file). Install the project's dependencies first; if they are missing, the dashboard says so and the static report stays available.
 
 ```sh
 npm ci            # once, in your project (npm install, pnpm install, or yarn install also work)
@@ -43,11 +51,22 @@ In an interactive terminal the dev server starts by default. In scripts and CI (
 
 Live Before/After runs one script from your project, and only when `rtl-preview.config.json` names it under an application's `startupScript`. RTL Analyzer runs that script (for example `npm run dev`) in the project root, with `--host 127.0.0.1 --port <port> --strictPort`. It never runs other scripts or discovered commands, and it never installs packages or changes lockfiles.
 
-**Security:** the script is your project's own code, the same code that `npm run dev` runs. Run `npx rtl-analyzer` only in projects you trust. Projects without `rtl-preview.config.json` never have a script run. To turn project scripts off, use `npx rtl-analyzer --no-project-scripts`; the static report is still produced. `--approve-project-scripts` is still accepted.
+**Security:** the script is your project's own code, the same code that `npm run dev` runs. Run `npx rtl-analyzer` only in projects you trust. Projects without `rtl-preview.config.json` never have a script run, unless you approve one in [Guided Setup](#guided-setup-no-configuration-file). To turn project scripts off, use `npx rtl-analyzer --no-project-scripts`; this also turns Guided Setup off, and the static report is still produced. `--approve-project-scripts` is still accepted.
 
 If dependencies are missing, the dashboard shows "Live Preview needs setup" with the project path and the install command for your package manager.
 
 **Startup time and status.** The dev server has 60 seconds to answer by default. Set `startupTimeoutMs` (10000 to 180000 milliseconds) on an application in `rtl-preview.config.json` to change it. While the preview starts, the Before and After panels each show their own loading status and render as soon as their preview is ready, with no page reload. If a preview fails or runs out of time, the dashboard names the cause and offers Retry Preview, Continue with Report, and Copy Diagnostics.
+
+### Guided Setup (no configuration file)
+
+In an interactive terminal, a project without `rtl-preview.config.json` opens Guided Setup in the dashboard. No `rtl-preview.config.json` is written, and nothing runs until you approve the exact plan it shows (the command, the port, the routes and the ready selector). Starting a preview does generate runtime files in your project, under `.rtl-preview/` and `.rtl-vite-cache/`; they are kept after the preview stops and are safe to delete (consider adding them to `.gitignore`).
+
+- **Applications:** it lists the Vite applications it finds, with the `dev` or `dev:<application>` script that starts each one. Select one or several; several start together after a single approval.
+- **Auto Detect** inspects an application that is **already running** and verifies its language/direction switch and ready selector. If the application is not running, or Auto Detect cannot verify it, open Advanced Options and enter the Preview URL, language parameter and ready selector yourself ("Use these settings"). Manual settings are the normal path when you start from a stopped project.
+- **Start** runs the approved script on the port shown in the plan: the application's declared port if it is free, otherwise the next free one. An application that is already running is not reused.
+- **Status:** each application shows Running, Failed or Stopped with its address, and has its own Stop and Retry. One failing application does not change another.
+- **Review and Apply:** each application gets its own isolated candidate. A change to a file outside every application folder (for example a shared library) can affect all of them, so Apply asks you to acknowledge each affected application first; the server refuses it otherwise.
+- **Limits:** Live Preview from Guided Setup covers plain CSS class findings; other findings stay available for review in code without a live preview and cannot be approved there.
 
 Scan one folder, or show help:
 
@@ -132,7 +151,7 @@ Verified on macOS with Chromium at desktop width for the 0.4.0 release:
 - **Live preview** supports Vite-compatible development scripts, including an Nx workspace that runs Vite. Next.js apps can be scanned statically, but live preview is not supported.
 - **Not detected:** JavaScript key handling, focus order and other behavior that is not expressed in styles.
 
-A scan reports potential issues; it does not prove a page renders correctly. **Windows is not supported in v0.5.0.** The one-command dashboard and `--output-dir` report output are refused on Windows with `unsupported platform/filesystem profile` and exit code 2; nothing is written, and existing report files are left unchanged. Source snippets fail closed (`UNSUPPORTED_NOFOLLOW`) on Windows, so findings show as unavailable. Because the review workflow starts from the dashboard, it is not reachable through the packaged CLI on Windows in this release. Validation commands run only with npm on Windows; pnpm and yarn are refused. Windows support is planned for v0.6.0. Report publication and protected source operations use a trusted POSIX filesystem profile (macOS and Linux). Safari, package managers other than npm and general framework compatibility are not certified. Project scripts must be trusted.
+A scan reports potential issues; it does not prove a page renders correctly. **Windows is not supported in v0.8.0.** The one-command dashboard and `--output-dir` report output are refused on Windows with `unsupported platform/filesystem profile` and exit code 2; nothing is written, and existing report files are left unchanged. Source snippets fail closed (`UNSUPPORTED_NOFOLLOW`) on Windows, so findings show as unavailable. Because the review workflow starts from the dashboard, it is not reachable through the packaged CLI on Windows in this release. Validation commands run only with npm on Windows; pnpm and yarn are refused. Windows support is planned for v0.6.0. Report publication and protected source operations use a trusted POSIX filesystem profile (macOS and Linux). Safari, package managers other than npm and general framework compatibility are not certified. Project scripts must be trusted.
 
 ## Example projects
 
@@ -151,4 +170,4 @@ Each project's README has its setup instructions and expected findings. The [han
 
 ## Development
 
-The public package bundles a pinned implementation at build time. Consumers install `rtl-analyzer`; the internal `@atlas/rtl-scanner` package is private. Clone with submodules and follow the [build, pack and verification commands](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md#build-pack-and-verify). Licensed under [MIT](https://github.com/FoushWare/rtl-analyzer/blob/main/packages/rtl-analyzer/LICENSE).
+The public package is built from this repository's own scanner source (`tools/rtl-scanner`); there is no submodule. Consumers install `rtl-analyzer`; the internal `@atlas/rtl-scanner` package is private. Clone the repository and follow the [build, pack and verification commands](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md#build-pack-and-verify). Licensed under [MIT](https://github.com/FoushWare/rtl-analyzer/blob/main/packages/rtl-analyzer/LICENSE).

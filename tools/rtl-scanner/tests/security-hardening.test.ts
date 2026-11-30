@@ -11,8 +11,8 @@ import { join, resolve } from 'node:path';
 // same code that ships. Each run uses a temporary project, temporary state stores and a temporary TMPDIR.
 
 const dist = resolve(import.meta.dirname, '../../../packages/rtl-analyzer/dist');
-const { DashboardSession } = await import(join(dist, 'dashboard-session.js')) as typeof import('../../../packages/rtl-analyzer/dist/dashboard-session.js');
-const { readCompanionBootstrap, redactAbsolutePaths, isAllowedLoopbackHost, CompanionSessions, secretsEqual, writeCompanionBootstrap, removeCompanionBootstrap, companionBootstrapPath, projectRootDigest } = await import(join(dist, 'companion-auth.js')) as typeof import('../../../packages/rtl-analyzer/dist/companion-auth.js');
+const { DashboardSession } = await import(join(dist, 'dashboard-session.js')) as typeof import('../src/dashboard-session.js');
+const { readCompanionBootstrap, redactAbsolutePaths, isAllowedLoopbackHost, CompanionSessions, secretsEqual, writeCompanionBootstrap, removeCompanionBootstrap, companionBootstrapPath, projectRootDigest } = await import(join(dist, 'companion-auth.js')) as typeof import('../src/companion-auth.js');
 
 const workspace = mkdtempSync(join(tmpdir(), 'rtl-security-'));
 const TMP = join(workspace, 'tmp');
@@ -346,10 +346,10 @@ describe('F-03 restart handling for a running dashboard (built companion and das
   }, 40000);
 });
 
-describe('overlay mirror of companion-auth stays identical to the pinned implementation', () => {
-  it('matches the implementation file after the mirror header', () => {
+describe('overlay mirror of companion-auth stays identical to the canonical snapshot', () => {
+  it('matches the canonical snapshot after the mirror header', () => {
     const mirror = readFileSync(resolve(import.meta.dirname, '../src/companion-auth.ts'), 'utf8');
-    const pinned = readFileSync(resolve(import.meta.dirname, '../../../implementation/tools/rtl-scanner/src/companion-auth.ts'), 'utf8');
+    const pinned = readFileSync(resolve(import.meta.dirname, 'fixtures/canonical/companion-auth.ts'), 'utf8');
     const lf = (text: string) => text.replace(/\r\n/g, '\n');
     expect(lf(mirror).endsWith(lf(pinned))).toBe(true);
   });
@@ -456,7 +456,8 @@ describe('F-03 page token lifecycle across restart, bootstrap change, concurrenc
       if (second) await stopChild(second.child);
       await dashboard.end();
     }
-  });
+  // Two real companion starts and a dashboard session: well over the 5 s default on a slow Windows runner, and far from a hang.
+  }, 30_000);
 
   it('shares one mint among concurrent requests that report the same rejected token', async () => {
     const companionPort = await freePort();

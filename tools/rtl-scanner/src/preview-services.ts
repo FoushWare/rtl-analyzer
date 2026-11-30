@@ -1,3 +1,4 @@
+import type { StageId, StageReporter } from './preview-stages.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { openSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
@@ -6,10 +7,11 @@ import { join } from 'node:path';
 import type { PreviewFailure, PreviewState } from './preview-orchestrator.js';
 import { classifyStartupFailure, sanitizeDiagnosticText, type StartupEvidence } from './preview-diagnostics.js';
 import { detectPackageManager } from './preview-dependencies.js';
+import { hash as configHash } from './model.js';
 import { COMPANION_BOOTSTRAP_HEADER, projectRootDigest, readCompanionBootstrap } from './companion-auth.js';
 
 // Orchestrates the packaged preview companion. All preview runtime logic (original dev-server start, identity
-// checks, ownership and cleanup) stays in the pinned implementation; this module starts the companion as a process,
+// checks, ownership and cleanup) lives in the companion (preview-companion.ts); this module starts the companion as a process,
 // waits on its HTTP API, and holds this run's lease. The dashboard server lives in dashboard-session.ts.
 
 export const COMPANION_PORT = 4318;
@@ -36,11 +38,30 @@ const COMPANION_STDERR_TAIL = 2000;
 export type ReleaseOutcome = 'released' | 'not-held' | 'release-failed';
 
 export type ServiceResult =
-  | { readonly state: 'ready'; readonly stop: () => Promise<ReleaseOutcome>; readonly companion?: { readonly origin: string; readonly bootstrap: string } }
-  | { readonly state: Exclude<PreviewState, 'ready' | 'starting'>; readonly failure: PreviewFailure; readonly stop: () => Promise<ReleaseOutcome> };
+  | { readonly state: 'ready'; readonly stop: () => Promise<ReleaseOutcome>; readonly companion?: { readonly origin: string; readonly bootstrap: string }; readonly applications?: readonly ApplicationOutcome[] }
+  | { readonly state: Exclude<PreviewState, 'ready' | 'starting'>; readonly failure: PreviewFailure; readonly stop: () => Promise<ReleaseOutcome>; readonly applications?: readonly ApplicationOutcome[]; /** A partial multi-application start: the companion of the applications that are running. */ readonly companion?: { readonly origin: string; readonly bootstrap: string } };
 
 /** The companion process a run spawned. Shared across retries of the same run. */
 export interface CompanionOwnership { companion?: ChildProcess }
+
+/** Every application a generated plan configures, in its own order. Empty when the text is not a plan. */
+export function configuredApplications(configText: string): string[] {
+  try {
+    return Object.keys((JSON.parse(configText) as { applications?: Record<string, unknown> }).applications ?? {});
+  } catch {
+    return [];
+  }
+}
+
+/** The single application a generated plan configures, read from its own text. Undefined when none is present. */
+function generatedApplicationOf(configText: string): string | undefined {
+  try {
+    const applications = (JSON.parse(configText) as { applications?: Record<string, unknown> }).applications ?? {};
+    return Object.keys(applications)[0];
+  } catch {
+    return undefined;
+  }
+}
 
 /** Stops the companion this run spawned, if any, after its leases are released. Reused companions are never touched. */
 export function stopOwnedCompanionProcess(ownership: CompanionOwnership | undefined): void {
@@ -62,7 +83,7 @@ export interface CompanionBody {
 export interface ServiceDependencies {
   readonly probePort?: (port: number) => Promise<boolean>;
   readonly health?: (origin: string) => Promise<Record<string, unknown> | null>;
-  readonly spawnCompanion?: (root: string, entry: string, logPath: string) => ChildProcess;
+  readonly spawnCompanion?: (root: string, entry: string, logPath: string, extraEnv?: Record<string, string>) => ChildProcess;
   readonly fetchJson?: (url: string, init?: RequestInit) => Promise<{ status: number; body: CompanionBody }>;
   /** Reads the companion's bootstrap secret for a port (injectable for tests). */
   readonly readBootstrap?: (port: number) => string | undefined;
@@ -78,10 +99,28 @@ export interface ServiceOptions {
   /** Path to the packaged companion entry (`dist/preview-cli.js`). */
   readonly companionEntry: string;
   readonly log?: (line: string) => void;
+  /** Reports each real startup stage transition (A3). Optional. */
+  readonly onStage?: StageReporter;
   /** Aborting releases this run's lease (if any) and reports `CANCELLED`. The CLI never signals the companion. */
   readonly signal?: AbortSignal;
   /** Records the companion this run spawned (never a reused one), so the run can stop it when it ends. */
   readonly ownership?: CompanionOwnership;
+  /** Milestone 3: generated preview configuration, passed to the companion in memory. Its digest must match. */
+  readonly previewConfigText?: string;
+  /**
+   * B2: the application of the configuration this start targets. Each application of a multi-application plan gets its
+   * own start, so its own lease. Absent: the configuration's first application (the single-application behaviour).
+   */
+  readonly application?: string;
+}
+
+/** B2: one application's outcome inside a multi-application start. */
+export interface ApplicationOutcome {
+  readonly application: string;
+  readonly state: 'pending' | 'starting' | 'ready' | 'failed' | 'stopped';
+  readonly failure?: PreviewFailure;
+  /** The application's original address, from the approved plan. Added by the dashboard session for display. */
+  readonly origin?: string;
 }
 
 /** True when nothing listens on the loopback port. Any listener, including one of ours, counts as occupied. */
@@ -93,7 +132,7 @@ export function probeLoopbackPort(port: number): Promise<boolean> {
   });
 }
 
-async function healthOf(origin: string): Promise<Record<string, unknown> | null> {
+export async function healthOf(origin: string): Promise<Record<string, unknown> | null> {
   try {
     const response = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1000) });
     if (!response.ok) return null;
@@ -194,11 +233,11 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
   // The companion is detached so a terminal Ctrl-C reaches only this CLI. It exits by itself once no session holds a
   // lease, so the CLI never signals a companion that another session may be using. Output goes to a log file, so a
   // closed pipe cannot break the companion after this CLI exits.
-  const spawnCompanion = deps.spawnCompanion ?? ((root: string, entry: string, logPath: string) => {
+  const spawnCompanion = deps.spawnCompanion ?? ((root: string, entry: string, logPath: string, extraEnv?: Record<string, string>) => {
     const logFd = openSync(logPath, 'a');
     const child = spawn(process.execPath, [entry], {
       cwd: root,
-      env: { ...process.env, RTL_PROJECT_ROOT: root, RTL_PREVIEW_EXIT_WHEN_IDLE: '1', RTL_PREVIEW_OWNER_PID: String(process.pid) },
+      env: { ...process.env, RTL_PROJECT_ROOT: root, RTL_PREVIEW_EXIT_WHEN_IDLE: '1', RTL_PREVIEW_OWNER_PID: String(process.pid), ...extraEnv },
       stdio: ['ignore', logFd, logFd],
       shell: false,
       detached: true,
@@ -208,6 +247,8 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
   });
 
   const root = await realpath(options.root);
+  // Milestone 3: when a generated configuration is used, a companion is reused only if it reports the same digest.
+  const expectedConfigDigest = options.previewConfigText === undefined ? undefined : configHash(`preview-config\0${options.previewConfigText}`);
   const cancelled = () => options.signal?.aborted === true;
   // This run's lease on the original server. Set only after the companion confirms the start.
   let lease: { application: string; token: string } | undefined;
@@ -232,15 +273,24 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
       return 'release-failed';
     }
   };
+  // A3: the stage in progress, so a failure is attributed to the step that failed.
+  let currentStage: StageId | undefined;
+  const enter = (id: StageId) => { currentStage = id; options.onStage?.(id, 'running'); };
+  const finish = (id: StageId) => { options.onStage?.(id, 'done'); };
   const fail = async (state: 'unsupported' | 'startup_failed', reason: PreviewFailure): Promise<ServiceResult> => {
+    if (currentStage) options.onStage?.(currentStage, 'failed', reason.code);
     await stop();
     return { state, failure: reason, stop: async () => 'not-held' };
   };
   const cancelledResult = () => fail('startup_failed', failure('CANCELLED', 'Live preview startup was cancelled. Owned services were stopped.'));
 
+  enter('companion');
   // 1. Companion: reuse only a companion that serves this exact root; otherwise the port must be free.
   const existing = await health(COMPANION_ORIGIN);
   if (existing) {
+    if (expectedConfigDigest !== undefined && existing.service === 'rtl-preview-companion' && existing.projectRootDigest === projectRootDigest(root) && existing.previewConfigDigest !== expectedConfigDigest) {
+      return fail('startup_failed', { code: 'PREVIEW_CONFIG_MISMATCH', message: `A preview companion for a different configuration is already running on port ${COMPANION_PORT}. RTL Analyzer did not stop it; stop that companion and retry.` });
+    }
     if (existing.service !== 'rtl-preview-companion' || existing.projectRootDigest !== projectRootDigest(root)) {
       return fail('startup_failed', portConflict('PORT_CONFLICT_COMPANION', COMPANION_PORT, `Port ${COMPANION_PORT} is serving a different service or project. RTL Analyzer did not stop it.`));
     }
@@ -249,7 +299,7 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
     if (!(await probePort(COMPANION_PORT))) {
       return fail('startup_failed', portConflict('PORT_CONFLICT_COMPANION', COMPANION_PORT, `Port ${COMPANION_PORT} is in use by another process. RTL Analyzer did not stop it; free the port and retry.`));
     }
-    const companion = spawnCompanion(root, options.companionEntry, logPath);
+    const companion = spawnCompanion(root, options.companionEntry, logPath, options.previewConfigText === undefined ? undefined : { RTL_PREVIEW_CONFIG_JSON: options.previewConfigText });
     if (options.ownership) options.ownership.companion = companion;
     let stderrTail = '';
     companion.stderr?.on('data', chunk => { stderrTail = `${stderrTail}${String(chunk)}`.slice(-COMPANION_STDERR_TAIL); });
@@ -258,7 +308,7 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
     let ready = false;
     while (Date.now() < deadline && !cancelled()) {
       const probe = await health(COMPANION_ORIGIN);
-      if (probe && probe.service === 'rtl-preview-companion' && probe.projectRootDigest === projectRootDigest(root)) { ready = true; break; }
+      if (probe && probe.service === 'rtl-preview-companion' && probe.projectRootDigest === projectRootDigest(root) && (expectedConfigDigest === undefined || probe.previewConfigDigest === expectedConfigDigest)) { ready = true; break; }
       if (companion.exitCode !== null || companion.signalCode !== null) break;
       await Promise.race([sleep(150), exited]);
     }
@@ -274,6 +324,7 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
     log(`Preview companion ready on port ${COMPANION_PORT}.`);
   }
 
+  finish('companion');
   bootstrap = (deps.readBootstrap ?? readCompanionBootstrap)(COMPANION_PORT);
   if (!bootstrap) return fail('startup_failed', failure('COMPANION_AUTH_UNAVAILABLE', 'The preview companion did not publish its authorization secret. Restart the preview.'));
 
@@ -285,6 +336,31 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
     return fail('startup_failed', failure('REPORT_UNREADABLE', 'The scan report could not be read for preview mapping.'));
   }
   const params = (findingId: string) => new URLSearchParams({ findingId, inputDigest: String(report.inputDigest), policyDigest: String(report.policyDigest), mode: 'ltr' });
+  // Milestone 3: a generated plan names its application, so the original starts directly. Findings are not needed to start it.
+  if (options.previewConfigText !== undefined) {
+    if (cancelled()) return cancelledResult();
+    enter('original');
+    const application = options.application ?? generatedApplicationOf(options.previewConfigText);
+    if (!application || !configuredApplications(options.previewConfigText).includes(application)) return fail('startup_failed', failure('PREVIEW_CONFIG_INVALID', 'The generated preview plan names no application.'));
+    try {
+      const started = await companionFetch(`${COMPANION_ORIGIN}/preview/application/start?application=${encodeURIComponent(application)}`, { method: 'POST', headers: { origin: DASHBOARD_ORIGIN } });
+      if (started.status !== 200) {
+        const code = typeof started.body?.error === 'string' ? started.body.error : `HTTP ${started.status}`;
+        return fail('startup_failed', await originalStartFailure(root, code, started.body ?? {}, started.status));
+      }
+      if (started.body?.original?.available !== true) return fail('startup_failed', failure('ORIGINAL_START_FAILED', 'The original application did not become ready.'));
+      const granted = started.body?.originalLease;
+      if (typeof granted?.application === 'string' && typeof granted?.token === 'string') lease = { application: granted.application, token: granted.token };
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError';
+      const diagnostic = timedOut ? classifyStartupFailure({ code: 'ORIGINAL_PREVIEW_STARTUP_FAILED', reason: 'timeout' }) : classifyStartupFailure({ code: 'COMPANION_REQUEST_FAILED', port: COMPANION_PORT, output: error instanceof Error ? sanitizeDiagnosticText(error.message) : '' });
+      return fail('startup_failed', { code: 'ORIGINAL_START_FAILED', message: `${diagnostic.title}. ${diagnostic.explanation}`, diagnostic });
+    }
+    if (cancelled()) return cancelledResult();
+    finish('original');
+    options.onStage?.('ready', 'done');
+    return { state: 'ready', stop, companion: { origin: COMPANION_ORIGIN, bootstrap } };
+  }
   let mappedFinding: string | undefined;
   let mappingError: string | undefined;
   const probeDeadline = Date.now() + MAPPING_PROBE_BUDGET_MS;
@@ -334,5 +410,6 @@ export async function startPreviewServices(options: ServiceOptions, deps: Servic
   }
 
   if (cancelled()) return cancelledResult();
+  options.onStage?.('ready', 'done');
   return { state: 'ready', stop, companion: { origin: COMPANION_ORIGIN, bootstrap } };
 }

@@ -3,7 +3,6 @@ import { join } from 'node:path';
 
 const excludedDirectories = new Set(['node_modules', '.git', '.nx', 'dist', 'build', 'out', 'coverage', '.next', '.cache', 'test-results', 'playwright-report', '.vite', '.turbo']);
 const supported = /\.(css|scss|tsx?|jsx?|html)$/;
-const sourceLike = /\.(css|scss|sass|less|styl|tsx?|jsx?|html)$/;
 
 export interface DiscoveryResult {
   root: string;
@@ -24,7 +23,7 @@ async function walk(root: string, relative: string, files: Set<string>, skipped:
     if (/^rtl-report(?:-|\.)/.test(entry.name) || entry.name === 'rtl-report-dashboard.html') continue;
     if (supported.test(path) && !path.endsWith('.stories.tsx')) {
       files.add(path);
-    } else if (sourceLike.test(path) && !path.endsWith('.stories.tsx')) {
+    } else {
       skipped.push(path);
     }
   }

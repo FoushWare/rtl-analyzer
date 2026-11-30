@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import { dirname, join, parse } from 'node:path';
 import type { PreviewFailure } from './preview-orchestrator.js';
 
@@ -137,9 +137,17 @@ async function executableInstalled(root: string, executable: string, platform: N
 }
 
 /** True when node_modules exists in the project or in an ancestor (hoisted monorepo installs). */
+// A node_modules link whose target is gone is not an installation: it is reported as missing, not as present.
 async function anyNodeModules(root: string): Promise<boolean> {
-  for (const dir of ancestors(root)) if (await exists(join(dir, 'node_modules'))) return true;
+  for (const dir of ancestors(root)) if (await directoryExists(join(dir, 'node_modules'))) return true;
   return false;
+}
+async function directoryExists(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Yarn Plug'n'Play has no node_modules; its dependencies are resolved by the runtime, so the check cannot apply. */
@@ -175,7 +183,7 @@ export async function checkProjectDependencies(
   const declared = declaredDependencies(pkg);
 
   if (declared.size > 0 && !(await anyNodeModules(root))) {
-    return { ok: false, failure: missing(root, 'node_modules was not found', manager.installCommand, manager.name) };
+    return { ok: false, failure: missing(root, 'node_modules was not found or is a link to a folder that does not exist', manager.installCommand, manager.name) };
   }
 
   for (const app of applications) {

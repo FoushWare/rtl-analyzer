@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ControlledApplyService, ApplyAuditStore, APPLY_CONFIRMATION } from '../src/controlled-apply.js';
+import { ControlledApplyService, ApplyAuditStore, APPLY_CONFIRMATION, UNSUPPORTED_SECURE_FILE_ACCESS, assertSecureFileAccess } from '../src/controlled-apply.js';
 import { evidenceIntegrity, type EvidenceSnapshot } from '../src/evidence-store.js';
 import { REVIEW_SOURCE, type PatchRequest, type ReviewIdentity, type ReviewRecord } from '../src/review-session.js';
 const APPLY_CONFIRMED = APPLY_CONFIRMATION;
@@ -19,4 +19,12 @@ describe('controlled apply and rollback', () => {
   it.skipIf(constants.O_NOFOLLOW === undefined)('accepts validated Ready for Review evidence only with an Approved review record', async () => { const f = await buildFixture(); try { const readyEvidence = { ...f.evidence, decision: 'Ready for Review' as const, integritySha256: '' }; const { integritySha256: _ignored, ...payload } = readyEvidence; const evidence = { ...payload, integritySha256: (await import('../src/evidence-store.js')).evidenceIntegrity(payload) } as EvidenceSnapshot; const receipt = await f.service.apply({ identity, reviewRecord: f.reviewRecord, evidence: [evidence], patch: f.patch, confirmation: APPLY_CONFIRMATION }); expect(receipt.appliedSha256).toBe(f.evidence.candidateSourceSha256); await f.service.rollback(receipt); } finally { await rm(f.root, { recursive: true, force: true }); } });
   it.skipIf(constants.O_NOFOLLOW === undefined)('rejects missing approval, invalid evidence, stale source, and patch mismatch', async () => { const f = await buildFixture(); try { await expect(f.service.apply({ identity, reviewRecord: { ...f.reviewRecord, status: 'Ready for Review' }, evidence: [f.evidence], patch: f.patch, confirmation: APPLY_CONFIRMED })).rejects.toThrow('APPROVED_REVIEW_REQUIRED'); await expect(f.service.apply({ identity, reviewRecord: f.reviewRecord, evidence: [{ ...f.evidence, integritySha256: '0'.repeat(64) }], patch: f.patch, confirmation: APPLY_CONFIRMATION })).rejects.toThrow('VALIDATION_EVIDENCE_REQUIRED'); await writeFile(join(f.root, REVIEW_SOURCE), 'changed'); await expect(f.service.apply({ identity, reviewRecord: f.reviewRecord, evidence: [f.evidence], patch: f.patch, confirmation: APPLY_CONFIRMATION })).rejects.toThrow('STALE_APPLY_SOURCE'); } finally { await rm(f.root, { recursive: true, force: true }); } });
   it.skipIf(constants.O_NOFOLLOW === undefined)('rejects rollback conflicts and concurrent duplicate apply', async () => { const f = await buildFixture(); try { const auth = { identity, reviewRecord: f.reviewRecord, evidence: [f.evidence], patch: f.patch, confirmation: APPLY_CONFIRMATION }; const first = f.service.apply(auth); const second = f.service.apply(auth); const results = await Promise.allSettled([first, second]); expect(results.filter(x => x.status === 'fulfilled')).toHaveLength(1); const receipt = results.find(x => x.status === 'fulfilled')!.value as Awaited<typeof first>; await writeFile(join(f.root, REVIEW_SOURCE), 'third-party-change'); await expect(f.service.rollback(receipt)).rejects.toThrow('ROLLBACK_CONFLICT'); } finally { await rm(f.root, { recursive: true, force: true }); } });
+
+  it('protected reads and writes refuse when the platform has no O_NOFOLLOW (Windows), and pass where it exists', () => {
+    expect(() => assertSecureFileAccess(null)).toThrow(UNSUPPORTED_SECURE_FILE_ACCESS);
+    expect(() => assertSecureFileAccess(constants.O_NOFOLLOW ?? 0x100)).not.toThrow();
+    // On this platform the real flag decides; on Windows Apply and Rollback refuse before any file is opened.
+    if (constants.O_NOFOLLOW === undefined) expect(() => assertSecureFileAccess()).toThrow(UNSUPPORTED_SECURE_FILE_ACCESS);
+    else expect(() => assertSecureFileAccess()).not.toThrow();
+  });
 });

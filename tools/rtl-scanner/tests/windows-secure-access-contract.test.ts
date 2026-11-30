@@ -114,7 +114,7 @@ describe('Windows secure-access transaction contract', () => {
     if (process.platform !== 'win32') return;
     const base = await mkdtemp(join(tmpdir(), 'rtl-win-publisher-junction-')); const root = join(base, 'scan-root'); const target = join(base, 'target'); const link = join(base, 'linked-output');
     await mkdir(root); await mkdir(target); await writeFile(join(target, 'sentinel.txt'), 'unchanged'); await symlink(target, link, 'junction');
-    try { await expect(publishReports(root, link, 'json\n', 'markdown\n')).rejects.toThrow(/non-symlink directories/); expect(await readFile(join(target, 'sentinel.txt'), 'utf8')).toBe('unchanged'); expect(await readdir(target)).toEqual(['sentinel.txt']); } finally { await rm(link, { force: true }); await rm(base, { recursive: true, force: true }); }
+    try { await expect(publishReports(root, link, 'json\n', 'markdown\n')).rejects.toThrow('unsupported platform/filesystem profile'); expect(await readFile(join(target, 'sentinel.txt'), 'utf8')).toBe('unchanged'); expect(await readdir(target)).toEqual(['sentinel.txt']); } finally { await rm(link, { force: true }); await rm(base, { recursive: true, force: true }); }
   });
 
   it('rejects a junction review-store ancestor before persistence', async () => {

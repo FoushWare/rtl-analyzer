@@ -8,6 +8,10 @@ Durable navigation for Codex sessions. Read this index first; source code, manif
 
 ## Documents
 
+- [rtl-analyzer 0.8.0 release notes](../releases/rtl-analyzer-0.8.0.md) — Guided Setup, multi-application Live Preview, shared-library Apply acknowledgement, standalone repository (no submodule); verification in [release verification](../verification/v0.8.0-release-verification-2026-11-28.md) and the [A9 inventory](../verification/v0.8.0-a9-migration-inventory-2026-11-29.md).
+
+- [v0.8.0 Phase B multi-application backend](../verification/v0.8.0-phase-b-backend-2026-11-28.md) — **2026-11-28, local working tree, not committed**: B1–B5 in overlay with tests; B7 HTTP-level acceptance passed on a scratch build; pinned companion lacks the application-start route and the config digest (needs approval); B3/B4 Apply wiring and B6 UI remain.
+
 - [v0.6.2 performance, scalability and lifecycle](../verification/live-preview-performance-v0.6.2-2026-11-25.md) — **in progress, unreleased, local branch only**: scanner cost fixed (402 files 293.9 s → 1.4 s cold, byte-identical output), companion lifetime and latest-selection-wins, ownership markers, orphan sweep, owner-only durable backups. Browser navigation target not met (Phase 4 pending approval). Milestone `v0.6.2`; issues #37–#41 and #18, #34 moved.
 - [Live Preview stability v0.6.1](../verification/live-preview-stability-v0.6.1-2026-11-24.md) — **in progress, unreleased**: bounded startup diagnostics, recovery dialog, readiness waiting. Unit-verified (implementation 533, overlay 474); browser acceptance blocked by a live session on ports 4216/4318/4320.
 - [Default Live Preview startup (v0.6.0 candidate)](../verification/default-preview-startup-2026-11-24.md) — verified 2026-11-24: interactive default start, dependency preflight before the startup notice, Retry, Live Before/After, Fix Studio, Apply and exact-hash Rollback, `--no-project-scripts`, non-interactive approval rule, consumer smoke, origin/main baseline. Release status is in that record.

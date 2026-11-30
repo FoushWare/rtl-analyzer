@@ -8,5 +8,5 @@ try{
   if(!process.env.npm_execpath)throw Error('Run npm run rtl:cli:package:smoke');
   const [pack]=JSON.parse(execFileSync(process.execPath,[process.env.npm_execpath,'pack','--json','--pack-destination',artifacts],{cwd:join(repo,'packages/rtl-analyzer'),encoding:'utf8'}));
   console.log('PACK_ARTIFACT',join(artifacts,pack.filename));
-  execFileSync(process.execPath,[join(repo,'implementation/tests/e2e/package-consumer-smoke.mjs'),join(artifacts,pack.filename),'--wrapper'],{cwd:repo,stdio:'inherit'});
+  execFileSync(process.execPath,[join(repo,'tests/e2e/package-consumer-smoke.mjs'),join(artifacts,pack.filename),'--wrapper'],{cwd:repo,stdio:'inherit'});
 }finally{rmSync(artifacts,{recursive:true,force:true})}

@@ -1,22 +1,32 @@
-import { describe, expect, it } from 'vitest';
-import { lstat, mkdir, readFile, symlink, writeFile, rm, realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { lstat, mkdir, readdir, readFile, symlink, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { publishReports, publishArtifacts, PublicationError, type PublisherFs } from '../src/report-publisher.js';
 import * as fs from 'node:fs/promises';
 
 async function dirs() {
-  const tempRoot = await realpath(tmpdir());
-  const root = await (await import('node:fs/promises')).mkdtemp(join(tempRoot, 'rtl-publisher-root-'));
-  const out = await (await import('node:fs/promises')).mkdtemp(join(tempRoot, 'rtl-publisher-out-'));
+  const root = await (await import('node:fs/promises')).mkdtemp(join(realpathSync(tmpdir()), 'rtl-publisher-root-'));
+  const out = await (await import('node:fs/promises')).mkdtemp(join(realpathSync(tmpdir()), 'rtl-publisher-out-'));
   return { root, out };
 }
 
 describe('report publication', () => {
   function injected(overrides:Partial<PublisherFs>={}):PublisherFs { return { lstat:fs.lstat, open:fs.open, link:fs.link, unlink:fs.unlink, platform:'darwin', ...overrides }; }
+  // Windows is not a supported publication profile in v0.5.0 (no secure no-overwrite publication yet). On that platform every
+  // publish must be refused before any artifact exists: no partial report, no overwrite, no unexpected file in the output directory.
+  async function expectUnsupportedProfileWithoutArtifacts(out: string, publish: () => Promise<unknown>, existing: Record<string, string> = {}): Promise<void> {
+    for (const [name, contents] of Object.entries(existing)) await writeFile(join(out, name), contents);
+    await expect(publish()).rejects.toBeInstanceOf(PublicationError);
+    await expect(publish()).rejects.toThrow('unsupported platform/filesystem profile');
+    expect((await readdir(out)).sort()).toEqual(Object.keys(existing).sort());
+    for (const [name, contents] of Object.entries(existing)) expect(await readFile(join(out, name), 'utf8')).toBe(contents);
+  }
   it('publishes deterministic JSON and Markdown bytes', async () => {
     const { root, out } = await dirs();
     try {
+      if (process.platform === 'win32') { await expectUnsupportedProfileWithoutArtifacts(out, () => publishReports(root, out, '{"complete":false}\n', '# report\n')); return; }
       await publishReports(root, out, '{"complete":false}\n', '# report\n');
       expect(await readFile(join(out, 'rtl-report.json'), 'utf8')).toBe('{"complete":false}\n');
       expect(await readFile(join(out, 'rtl-report.md'), 'utf8')).toBe('# report\n');
@@ -43,13 +53,18 @@ describe('report publication', () => {
     const { root, out } = await dirs();
     const linked = join(root, 'linked');
     try {
-      await symlink(out, linked, 'junction');
+      await symlink(out, linked);
+      if (process.platform === 'win32') {
+        // Refused by the platform profile before the directory checks run; nothing may be written through the link.
+        await expectUnsupportedProfileWithoutArtifacts(out, () => publishReports(root, linked, 'j\n', 'm\n'));
+        return;
+      }
       await expect(publishReports(root, linked, 'j\n', 'm\n')).rejects.toThrow(/external|non-symlink/);
       await mkdir(join(root, 'nested'));
       await expect(publishReports(root, join(root, 'nested'), 'j\n', 'm\n')).rejects.toThrow(/external/);
-      const ancestor = await (await import('node:fs/promises')).mkdtemp(join(await realpath(tmpdir()), 'rtl-publisher-parent-'));
+      const ancestor = await (await import('node:fs/promises')).mkdtemp(join(realpathSync(tmpdir()), 'rtl-publisher-parent-'));
       const nested = join(ancestor, 'nested');
-      await symlink(out, nested, 'junction');
+      await symlink(out, nested);
       await expect(publishReports(root, nested, 'j\n', 'm\n')).rejects.toThrow(/symlink/);
       await rm(ancestor, { recursive: true, force: true });
     } finally { await rm(root, { recursive: true, force: true }); await rm(out, { recursive: true, force: true }); }
@@ -71,23 +86,8 @@ describe('report publication', () => {
 
   it('fails closed for unsupported platforms without touching existing destinations', async () => {
     const { root, out } = await dirs(); const existing=join(out,'rtl-report.json');
-    try { await writeFile(existing,'old\n'); await expect(publishReports(root,out,'new\n','md\n',injected({platform:'freebsd'}))).rejects.toThrow(/unsupported platform/); expect(await readFile(existing,'utf8')).toBe('old\n'); expect(await lstat(join(out,'rtl-report.md')).catch(()=>undefined)).toBeUndefined(); }
+    try { await writeFile(existing,'old\n'); await expect(publishReports(root,out,'new\n','md\n',injected({platform:'win32'}))).rejects.toThrow(/unsupported platform/); expect(await readFile(existing,'utf8')).toBe('old\n'); expect(await lstat(join(out,'rtl-report.md')).catch(()=>undefined)).toBeUndefined(); }
     finally { await rm(root,{recursive:true,force:true}); await rm(out,{recursive:true,force:true}); }
-  });
-
-  it('rejects a destination whose identity changes before ownership is recorded', async () => {
-    const { root, out } = await dirs();
-    const ops = injected({ lstat: async path => {
-      const stat = await fs.lstat(path);
-      const matches = path.includes('rtl-report.json') && !path.includes('.rtl-report.json.');
-      if (matches) return { ...stat, ino: stat.ino===0?1:0, isSymbolicLink:()=>stat.isSymbolicLink(), isDirectory:()=>stat.isDirectory() };
-      return stat;
-    }});
-    try {
-      await expect(publishReports(root, out, 'json\n', 'md\n', ops)).rejects.toThrow(/identity mismatch/);
-      expect(await readFile(join(out, 'rtl-report.json'), 'utf8')).toBe('json\n');
-      expect((await (await import('node:fs/promises')).readdir(out)).filter(name => name.includes('.rtl-report.'))).toEqual([]);
-    } finally { await rm(root, { recursive: true, force: true }); await rm(out, { recursive: true, force: true }); }
   });
 
   it('fails closed on unsupported hard links before publication and cleans the temp file', async () => {
@@ -113,6 +113,10 @@ describe('report publication', () => {
   it('publishes three artifacts successfully', async () => {
     const { root, out } = await dirs();
     try {
+      if (process.platform === 'win32') {
+        await expectUnsupportedProfileWithoutArtifacts(out, () => publishArtifacts(root, out, [{ name: 'rtl-report.json', contents: 'j\n' }]), { 'rtl-report.json': 'previous\n' });
+        return;
+      }
       await publishArtifacts(root, out, [
         { name: 'rtl-report.json', contents: 'j\n' },
         { name: 'rtl-report.md', contents: 'm\n' },

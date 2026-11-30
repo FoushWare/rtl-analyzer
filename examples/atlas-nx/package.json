@@ -1,0 +1,43 @@
+{
+  "name": "atlas-nx-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas Nx example (MIT, from enterprise-rtl-migration-lab). Used to exercise RTL Analyzer Live Preview.",
+  "scripts": {
+    "dev": "nx run invoicing:dev",
+    "dev:procurement": "nx run procurement:dev",
+    "build": "nx run-many -t build",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@emotion/cache": "11.14.0",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.0",
+    "@mui/icons-material": "^7.3.0",
+    "@mui/material": "^7.3.0",
+    "@mui/stylis-plugin-rtl": "7.3.10",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.0",
+    "stylis": "4.2.0"
+  },
+  "devDependencies": {
+    "@nx/vite": "23.3.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/stylis": "4.2.7",
+    "@vitejs/plugin-react": "^4.5.0",
+    "eslint": "^9.0.0",
+    "nx": "23.3.0",
+    "typescript": "~5.9.0",
+    "typescript-eslint": "^8.0.0",
+    "vite": "^6.4.5",
+    "vite-tsconfig-paths": "^6.1.1"
+  },
+  "overrides": {
+    "undici": "^7.30.1"
+  }
+}

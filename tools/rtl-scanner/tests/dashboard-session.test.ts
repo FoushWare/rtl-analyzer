@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -68,6 +69,20 @@ describe('dashboard session page', () => {
     } finally {
       await s.end();
     }
+  });
+
+  it('ending the session is bounded even when a client holds a connection open', async () => {
+    const s = new DashboardSession({ dashboardDir: await outputDir(), port: 0 });
+    await s.listen();
+    // A half-sent request keeps its connection busy: the server is waiting for the rest of it, as with a stalled browser tab.
+    const socket = connect(new URL(s.url).port as unknown as number, '127.0.0.1');
+    await new Promise<void>(resolve => socket.once('connect', () => resolve()));
+    socket.write('GET /rtl-report-dashboard.html HTTP/1.1\r\nHost: 127.0.0.1\r\n');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const began = Date.now();
+    await s.end();
+    expect(Date.now() - began).toBeLessThan(4_000);
+    socket.destroy();
   });
 
   it('escapes status text so it cannot close the config script', async () => {
