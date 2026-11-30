@@ -2,7 +2,15 @@
 
 Find direction-dependent styles, inspect suggested fixes, and review changes for RTL and LTR interfaces.
 
-[Quick start](#quick-start) · [Workflow](#how-a-review-works) · [Example projects](#example-projects) · [Limits](#what-is-and-is-not-covered) · [Advanced setup guide](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md)
+[Quick start](#quick-start) · [Video tutorials](#video-tutorials) · [Workflow](#how-a-review-works) · [Example projects](#example-projects) · [Limits](#what-is-and-is-not-covered) · [Advanced setup guide](https://github.com/FoushWare/rtl-analyzer/blob/main/docs/guides/developer-testing.md)
+
+## Video tutorials
+
+| English | العربية |
+| :--- | :--- |
+| [![RTL Analyzer Tutorial: Find and Fix RTL Issues in React, Step by Step (English)](https://raw.githubusercontent.com/FoushWare/rtl-analyzer/main/docs/images/readme/tutorial-english-play.png)](https://www.youtube.com/watch?v=mJ5Zv_4z_7w) | [![RTL Analyzer بالعربي: اكتشف وحل مشاكل RTL في React خطوة بخطوة](https://raw.githubusercontent.com/FoushWare/rtl-analyzer/main/docs/images/readme/tutorial-arabic-play.png)](https://www.youtube.com/watch?v=ozq6nw_e7Uw) |
+| **RTL Analyzer Tutorial: Find & Fix RTL Issues in React, Step by Step.** Scan a React project, review the findings and apply fixes. | **RTL Analyzer بالعربي: اكتشف وحل مشاكل RTL في React خطوة بخطوة.** مسح مشروع React ومراجعة النتائج وتطبيق الإصلاحات. |
+| [Watch on YouTube](https://www.youtube.com/watch?v=mJ5Zv_4z_7w) | [شاهد على YouTube](https://www.youtube.com/watch?v=ozq6nw_e7Uw) |
 
 ## Quick start
 
